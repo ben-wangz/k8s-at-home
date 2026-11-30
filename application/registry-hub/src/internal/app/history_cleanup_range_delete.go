@@ -13,16 +13,35 @@ func historyCleanupCandidateEntry(ref historyCleanupCandidateRef) storage.Entry 
 }
 
 func historyCleanupReferenceChanged(ref historyCleanupCandidateRef, current storage.Entry) bool {
-	if ref.Version != "" && current.Version != "" {
-		return ref.Version != current.Version
+	return historyCleanupEntryChanged(historyCleanupCandidateEntry(ref), current)
+}
+
+func (ref historyCleanupCandidateRef) cleanupSize(size int64) (int64, int64) {
+	if ref.LogicalCount > 0 {
+		return ref.LogicalCount, ref.LogicalBytes
 	}
-	if ref.Fingerprint != "" && current.MetadataFingerprint != "" {
-		return ref.Fingerprint != current.MetadataFingerprint
-	}
-	return ref.ModTime != current.ModTime || ref.Size != current.Size
+	return 1, size
+}
+
+func (s *Service) protectHistoryCleanupRangeCandidate(ctx context.Context, operation historyCleanupOperation, progress historyCleanupProgress, ref historyCleanupCandidateRef, size int64, reason string) (historyCleanupProgress, bool, error) {
+	category := operation.Categories[0]
+	counts := progress.Counts[category]
+	count, bytes := ref.cleanupSize(size)
+	counts.Protected += count
+	counts.ProtectedBytes += bytes
+	counts.Skipped += count
+	counts.SkipReasons[reason] += count
+	progress.Counts[category] = counts
+	return s.finishHistoryCleanupRangeCandidate(ctx, operation, progress)
 }
 
 func (s *Service) deleteHistoryCleanupRangePrimary(ctx context.Context, category string, current storage.Entry, ref historyCleanupCandidateRef) (historyCleanupEntryProgress, error) {
+	if category == "diagnostic_events" && len(ref.ArchiveBatchIDs) > 0 {
+		if !historyCleanupRequestsAvailable(ctx, 40) {
+			return historyCleanupEntryProgress{}, errHistoryCleanupRequestBudget
+		}
+		return s.removeHistoryCleanupArchivedBatches(ctx, ref)
+	}
 	if category == "storage_snapshot_history" {
 		return s.deleteHistoryCleanupSnapshotCandidate(ctx, current, ref)
 	}

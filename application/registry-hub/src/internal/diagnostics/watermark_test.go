@@ -21,13 +21,16 @@ func TestEventHistoryWatermarkRejectsDelayedEventsAndOnlyAdvances(t *testing.T) 
 	}
 	defer store.Close()
 	ctx := context.Background()
-	if err := AdvanceEventHistoryWatermark(ctx, store, "20261120"); err != nil {
+	today := time.Now().UTC().Truncate(24 * time.Hour)
+	beforeDate := today.Format("20060102")
+	previousDate := today.Add(-24 * time.Hour).Format("20060102")
+	if err := AdvanceEventHistoryWatermark(ctx, store, beforeDate); err != nil {
 		t.Fatal(err)
 	}
-	if err := AdvanceEventHistoryWatermark(ctx, store, "20261118"); err != nil {
+	if err := AdvanceEventHistoryWatermark(ctx, store, previousDate); err != nil {
 		t.Fatal(err)
 	}
-	old := Event{ID: "late", OccurredAt: time.Date(2026, 11, 19, 23, 59, 0, 0, time.UTC)}
+	old := Event{ID: "late", OccurredAt: today.Add(-time.Nanosecond)}
 	behind, err := EventBehindWatermark(ctx, store, old)
 	if err != nil || !behind {
 		t.Fatalf("old event behind watermark = %t, %v", behind, err)
@@ -41,7 +44,7 @@ func TestEventHistoryWatermarkRejectsDelayedEventsAndOnlyAdvances(t *testing.T) 
 	if _, err := store.Head(ctx, EventKey(old)); !errors.Is(err, storage.ErrNotFound) {
 		t.Fatalf("late legacy event was persisted: %v", err)
 	}
-	current := Event{ID: "current", OccurredAt: time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC)}
+	current := Event{ID: "current", OccurredAt: today}
 	behind, err = EventBehindWatermark(ctx, store, current)
 	if err != nil || behind {
 		t.Fatalf("event on watermark date = %t, %v", behind, err)

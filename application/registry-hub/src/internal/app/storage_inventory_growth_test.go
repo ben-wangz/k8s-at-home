@@ -107,6 +107,26 @@ func TestStorageDiagnosticEventSummaryUsesListMetadataOnly(t *testing.T) {
 	if counter.historyGets != 0 || report.Domains["state"].Categories["terminal_work_history"].Objects != 1 || report.Domains["state"].Categories["terminal_transfer_history"].Objects != 1 {
 		t.Fatalf("history usage work=%+v transfer=%+v per-object GETs=%d; want one object per category and zero GETs", report.Domains["state"].Categories["terminal_work_history"], report.Domains["state"].Categories["terminal_transfer_history"], counter.historyGets)
 	}
+	remaining := map[string]bool{"diagnostic_events": true, "terminal_work_history": true, "terminal_transfer_history": true}
+	for page := range report.UsagePages {
+		rows, _, err := inventory.Read[[]storageUsage](ctx, f.service.store, usageRunPage(report.SnapshotID, report.UsageRun, page))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range rows {
+			if row.Domain != "state" || row.Mask != 1 || !remaining[row.Category] {
+				continue
+			}
+			expected := report.Domains["state"].Categories[row.Category]
+			if row.Objects != expected.Objects || row.ObjectBytes != expected.ObjectBytes {
+				t.Fatalf("usage for %s = %+v, want %+v", row.Category, row, expected)
+			}
+			delete(remaining, row.Category)
+		}
+	}
+	if len(remaining) != 0 {
+		t.Fatalf("summary categories missing from usage pages: %v", remaining)
+	}
 }
 
 type storageDiagnosticGetCounter struct {

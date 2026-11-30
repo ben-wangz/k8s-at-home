@@ -29,7 +29,7 @@ func newBackgroundScanWakeChannels() map[string]chan struct{} {
 		"quota_wake_dispatch",
 		"statistics_tasks", "statistics_cache", "statistics_intents", "statistics_protection",
 		"history_tasks", "history_intents", "history_work", "history_receipts", "history_downloads", "history_uploads", "history_upload_receipts",
-		"diagnostic_retention_events", "diagnostic_retention_event_batches", "diagnostic_retention_event_budgets", "diagnostic_retention_collected", "diagnostic_retention_notification_work", "diagnostic_retention_work_history", "diagnostic_retention_transfer_history", "diagnostic_retention_transfer_expired",
+		"diagnostic_retention_events", "diagnostic_retention_event_batches", "diagnostic_retention_event_budgets", "diagnostic_retention_collected", "diagnostic_retention_notification_work", "diagnostic_retention_work_history", "diagnostic_retention_transfer_history", "diagnostic_retention_transfer_expired", "diagnostic_retention_event_batch_writer_leases", "diagnostic_retention_storage_probes",
 		"diagnostic_retention_transfers", "diagnostic_retention_transfer_sessions", "diagnostic_retention_upload_receipts", "diagnostic_retention_transfer_progress",
 		"diagnostic_retention_storage_snapshots", "diagnostic_retention_storage_records",
 	} {

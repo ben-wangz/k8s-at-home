@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"registry-hub/internal/diagnostics"
@@ -25,7 +26,22 @@ func (s *Service) withDiagnosticFencedLease(ctx context.Context, key string, wor
 	}
 	guarded := inventory.WithWriteGuard(leaseCtx, func(check context.Context) error { return manager.Validate(check, holder) })
 	workErr := work(guarded)
-	return errors.Join(workErr, release())
+	releaseErr := release()
+	if releaseErr == nil && ctx.Err() == nil {
+		cleanupCtx, cancel := backgroundLeaseContext(ctx, "diagnostic_retention_event_batch_writer_leases", "lease_cleanup", backgroundLeaseCallBudget)
+		_, err := manager.DeleteReleased(cleanupCtx, holder)
+		cancel()
+		if err != nil {
+			// Emitting an event here would send the failure through this writer again.
+			if s.metrics != nil {
+				s.metrics.recordEvent("diagnostic_event_batch_writer_lease_cleanup_failed")
+			}
+			if s.logger != nil {
+				s.logger.Warn("diagnostic event writer lease cleanup deferred", "error_class", storageResult(err))
+			}
+		}
+	}
+	return errors.Join(workErr, releaseErr)
 }
 
 func (s *Service) withDiagnosticSourceFencedLease(ctx context.Context, source string, work func(context.Context) error) error {
@@ -68,6 +84,15 @@ func (s *Service) deleteReleasedDiagnosticSourceLease(ctx context.Context, key s
 
 func diagnosticPartitionLeaseKey(date string) string {
 	return "diagnostics/event-batch-writer/" + date
+}
+
+func validDiagnosticEventBatchWriterLeaseKey(key string) bool {
+	date := strings.TrimPrefix(key, "leases/diagnostics/event-batch-writer/")
+	if date == key {
+		return false
+	}
+	parsed, err := time.Parse("20060102", date)
+	return err == nil && parsed.UTC().Format("20060102") == date
 }
 
 func diagnosticSourceLeaseKey(source string) string {

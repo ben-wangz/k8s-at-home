@@ -20,7 +20,7 @@ func historyCleanupPreviewKey(id string) string { return historyCleanupPreviewPr
 func historyCleanupPrefixes(category string) []string {
 	switch category {
 	case "diagnostic_events":
-		return []string{diagnostics.Prefix + "events/", diagnostics.BatchPrefix}
+		return []string{diagnostics.Prefix + "events/", diagnostics.BatchPrefix, diagnostics.EventArchivePrefix}
 	case "terminal_work_history":
 		return []string{terminalWorkHistoryPrefix, terminalWorkHistoryOrderPrefix, workqueue.Prefix + "receipts/"}
 	case "terminal_transfer_history":
@@ -86,9 +86,13 @@ func (s *Service) createHistoryCleanupPreview(ctx context.Context, principal str
 					}
 					counts.Scanned++
 					remaining--
+					if candidate.Ignore {
+						continue
+					}
 					if candidate.Eligible {
-						counts.Eligible++
-						counts.EligibleBytes += entry.Size
+						count, size := candidate.cleanupSize(entry.Size)
+						counts.Eligible += count
+						counts.EligibleBytes += size
 					} else {
 						counts.Protected++
 						counts.ProtectedBytes += entry.Size

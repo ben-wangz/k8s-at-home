@@ -129,6 +129,8 @@ func Load() (Config, error) {
 		EventBatchDailyCriticalCount:  intValue("REGISTRY_HUB_DIAGNOSTIC_EVENT_BATCH_DAILY_CRITICAL_RESERVE_COUNT", diagnosticDefaults.EventBatchDailyCriticalCount),
 		EventBatchGlobalCriticalBytes: intValue("REGISTRY_HUB_DIAGNOSTIC_EVENT_BATCH_GLOBAL_CRITICAL_RESERVE_BYTES", diagnosticDefaults.EventBatchGlobalCriticalBytes),
 		EventBatchGlobalCriticalCount: intValue("REGISTRY_HUB_DIAGNOSTIC_EVENT_BATCH_GLOBAL_CRITICAL_RESERVE_COUNT", diagnosticDefaults.EventBatchGlobalCriticalCount),
+		EventArchiveMaxBytes:          intValue("REGISTRY_HUB_DIAGNOSTIC_EVENT_ARCHIVE_MAX_BYTES", diagnosticDefaults.EventArchiveMaxBytes),
+		EventCompactionEnabled:        boolValue("REGISTRY_HUB_DIAGNOSTIC_EVENT_COMPACTION_ENABLED"),
 		EventRetention:                secondsValue("REGISTRY_HUB_DIAGNOSTIC_EVENT_RETENTION_SECONDS", int64(diagnosticDefaults.EventRetention/time.Second)),
 		EventBudgetRetention:          secondsValue("REGISTRY_HUB_DIAGNOSTIC_EVENT_BUDGET_RETENTION_SECONDS", int64(diagnosticDefaults.EventBudgetRetention/time.Second)),
 		CollectedReceiptRetention:     secondsValue("REGISTRY_HUB_DIAGNOSTIC_COLLECTION_RETENTION_SECONDS", int64(diagnosticDefaults.CollectedReceiptRetention/time.Second)),

@@ -136,6 +136,10 @@ spec:
               value: {{ printf "%d" (int64 .Values.backend.diagnostics.eventBatchGlobalCriticalReserveBytes) | quote }}
             - name: REGISTRY_HUB_DIAGNOSTIC_EVENT_BATCH_GLOBAL_CRITICAL_RESERVE_COUNT
               value: {{ printf "%d" (int64 .Values.backend.diagnostics.eventBatchGlobalCriticalReserveCount) | quote }}
+            - name: REGISTRY_HUB_DIAGNOSTIC_EVENT_ARCHIVE_MAX_BYTES
+              value: {{ printf "%d" (int64 .Values.backend.diagnostics.eventArchiveMaxBytes) | quote }}
+            - name: REGISTRY_HUB_DIAGNOSTIC_EVENT_COMPACTION_ENABLED
+              value: {{ .Values.backend.diagnostics.eventCompactionEnabled | quote }}
             - name: REGISTRY_HUB_DIAGNOSTIC_EVENT_RETENTION_SECONDS
               value: {{ printf "%d" (int64 .Values.backend.diagnostics.eventRetentionSeconds) | quote }}
             - name: REGISTRY_HUB_DIAGNOSTIC_EVENT_BUDGET_RETENTION_SECONDS

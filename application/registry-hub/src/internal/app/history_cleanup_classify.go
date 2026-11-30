@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"registry-hub/internal/diagnostics"
 	"registry-hub/internal/inventory"
 	"registry-hub/internal/storage"
 	"registry-hub/internal/workqueue"
@@ -15,9 +16,27 @@ func (s *Service) classifyHistoryCleanupEntry(ctx context.Context, category stri
 	case "diagnostic_events":
 		date, ok := historyCleanupEventDate(entry.Key)
 		if !ok {
+			if strings.HasPrefix(entry.Key, diagnostics.EventArchivePrefix) {
+				return historyCleanupCandidate{Ignore: true}, nil
+			}
 			return historyCleanupCandidate{Reason: "unknown_event_partition"}, nil
 		}
-		return historyCleanupCandidate{Eligible: date < cutoff.Format("20060102"), Reason: "unsealed_partition"}, nil
+		if date >= cutoff.Format("20060102") {
+			return historyCleanupCandidate{Reason: "unsealed_partition"}, nil
+		}
+		if _, archive := diagnostics.EventArchiveGenerationDate(entry.Key); archive {
+			return classifyCutoffEventArchive(ctx, s.store, entry, date)
+		}
+		if _, id, valid := historyCleanupBatchIdentity(entry.Key); valid {
+			manifest, _, err := diagnostics.ReadEventArchiveManifest(ctx, s.store, date)
+			if err != nil && !errors.Is(err, storage.ErrNotFound) {
+				return historyCleanupCandidate{}, err
+			}
+			if _, archived := manifest.Batches[id]; archived {
+				return historyCleanupCandidate{Ignore: true}, nil
+			}
+		}
+		return historyCleanupCandidate{Eligible: true}, nil
 	case "terminal_work_history":
 		return s.classifyTerminalWorkEntry(ctx, entry, cutoff)
 	case "terminal_transfer_history":

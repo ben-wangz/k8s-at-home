@@ -14,6 +14,20 @@ import (
 const rangeFixtureEvents = 38
 
 func seedRangeEvents(ctx context.Context, env testkit.CaseContext, from time.Time) error {
+	return runRangeFixture(ctx, env, "seed", rangeSeedScript(from))
+}
+
+func verifyRangeEventsRemoved(ctx context.Context, env testkit.CaseContext, from time.Time) error {
+	var script strings.Builder
+	for i := 0; i < rangeFixtureEvents; i++ {
+		at := from.Add(time.Duration(i) * time.Second)
+		path := fmt.Sprintf("/state/diagnostics/v1/events/%s/%s-range-fixture-%02d.json", at.Format("20060102"), at.Format("150405.000000000"), i+1)
+		fmt.Fprintf(&script, "test ! -e '%s' || { echo 'range event remains: %s'; exit 1; }\n", path, path)
+	}
+	return runRangeFixture(ctx, env, "verify", script.String())
+}
+
+func runRangeFixture(ctx context.Context, env testkit.CaseContext, action, script string) error {
 	deployment, err := testkit.KubectlGet(ctx, env.Namespace, "deployment", env.Fullname)
 	if err != nil {
 		return err
@@ -32,7 +46,7 @@ func seedRangeEvents(ctx context.Context, env testkit.CaseContext, from time.Tim
 		return fmt.Errorf("find isolated backend pod: count=%d error=%v", len(pods), err)
 	}
 	spec := testkit.Map(testkit.Map(deploymentSpec["template"])["spec"])
-	name := env.Release + "-history-seed"
+	name := env.Release + "-history-" + action
 	image := os.Getenv("REGISTRY_HUB_TEST_PROBE_IMAGE")
 	if image == "" {
 		image = "container-registry-mirror.internal.home.geekcity.tech:32443/docker.io/curlimages/curl:8.10.1"
@@ -45,7 +59,7 @@ func seedRangeEvents(ctx context.Context, env testkit.CaseContext, from time.Tim
 			"nodeName": testkit.String(testkit.Map(pods[0].Raw["spec"])["nodeName"]), "securityContext": spec["securityContext"],
 			"containers": []map[string]any{{
 				"name": "seed", "image": image,
-				"command":         []string{"sh", "-ec", rangeSeedScript(from)},
+				"command":         []string{"sh", "-ec", script},
 				"securityContext": map[string]any{"allowPrivilegeEscalation": false, "capabilities": map[string]any{"drop": []string{"ALL"}}},
 				"volumeMounts":    []map[string]any{{"name": "state", "mountPath": "/state"}},
 			}},
@@ -66,7 +80,7 @@ func seedRangeEvents(ctx context.Context, env testkit.CaseContext, from time.Tim
 	}()
 	if _, err := testkit.Command(ctx, "kubectl", "-n", env.Namespace, "wait", "--for=jsonpath={.status.phase}=Succeeded", "pod/"+name, "--timeout=70s"); err != nil {
 		logs, _ := testkit.Command(ctx, "kubectl", "-n", env.Namespace, "logs", name, "--tail=20")
-		return fmt.Errorf("seed range events: %w: %s", err, logs.Stdout)
+		return fmt.Errorf("%s range events: %w: %s", action, err, logs.Stdout)
 	}
 	return nil
 }

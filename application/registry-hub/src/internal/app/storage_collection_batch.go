@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"registry-hub/internal/inventory"
 	"registry-hub/internal/lease"
 	"registry-hub/internal/storage"
+	"strings"
 	"time"
 )
 
@@ -103,7 +105,13 @@ func (s *Service) checkpointStorageCollectionTransition(ctx context.Context, own
 	if len(data) > 4<<20 && (state.SourceListed || !state.Pending) {
 		return storage.ErrCorruptObject
 	}
-	return inventory.Update(bounded, s.store, storageInventoryPrefix+"checkpoint.json", func(value *storageCollection) error {
+	var previous storageCollection
+	if len(before) > 0 {
+		if err := json.Unmarshal(before, &previous); err != nil {
+			return err
+		}
+	}
+	err = inventory.Update(bounded, s.store, storageInventoryPrefix+"checkpoint.json", func(value *storageCollection) error {
 		current, err := json.Marshal(value)
 		if err != nil {
 			return err
@@ -117,6 +125,44 @@ func (s *Service) checkpointStorageCollectionTransition(ctx context.Context, own
 		*value = *state
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+	id := previous.Snapshot.SnapshotID
+	if id != "" && previous.Snapshot.UsageVersion > 0 && state.Snapshot.SnapshotID == "" &&
+		!previous.Snapshot.CompletedAt.IsZero() && state.LastCompletedAt.Equal(previous.Snapshot.CompletedAt) {
+		if err := s.cleanupPublishedStorageUsage(bounded, previous.Snapshot); err != nil {
+			s.backgroundEvent("storage_inventory", "published_inputs_cleanup_failed", err)
+		}
+	} else if previous.UsagePending != nil && state.UsagePending == nil && previous.UsagePending.PayloadKey != "" {
+		if err := s.deleteCommittedStorageUsagePayload(bounded, id, previous.UsagePending.PayloadKey); err != nil {
+			s.backgroundEvent("storage_inventory", "pending_payload_cleanup_failed", err)
+		}
+	}
+	return nil
+}
+
+func (s *Service) deleteCommittedStorageUsagePayload(ctx context.Context, snapshotID, key string) error {
+	prefix := fmt.Sprintf("%ssnapshots/%s/usage/pending/", storageInventoryPrefix, snapshotID)
+	if !strings.HasPrefix(key, prefix) || !strings.HasSuffix(key, ".json") {
+		return storage.ErrCorruptObject
+	}
+	checkpoint, _, err := inventory.Read[storageCollection](ctx, s.store, storageInventoryPrefix+"checkpoint.json")
+	if err != nil && !errors.Is(err, storage.ErrNotFound) {
+		return err
+	}
+	if checkpoint.Snapshot.SnapshotID == snapshotID && checkpoint.UsagePending != nil && checkpoint.UsagePending.PayloadKey == key {
+		return nil
+	}
+	entry, err := s.store.Head(ctx, key)
+	if errors.Is(err, storage.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	_, _, err = s.deleteHistoryEntryConditional(ctx, entry)
+	return err
 }
 
 func sameStorageCollectionTransition(left, right storageCollection) bool {

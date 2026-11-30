@@ -19,9 +19,12 @@ type diagnosticCursor struct {
 	Query             string    `json:"query"`
 	Storage           string    `json:"storage,omitempty"`
 	Phase             int       `json:"phase"`
+	BatchMode         int       `json:"batchMode,omitempty"`
 	BatchKey          string    `json:"batchKey,omitempty"`
 	BatchNext         string    `json:"batchNext,omitempty"`
 	BatchOffset       int       `json:"batchOffset,omitempty"`
+	BatchDate         string    `json:"batchDate,omitempty"`
+	BatchID           string    `json:"batchID,omitempty"`
 	SnapshotID        string    `json:"snapshotID,omitempty"`
 	HistorySource     string    `json:"historySource,omitempty"`
 	HistoryBefore     time.Time `json:"historyBefore,omitempty"`

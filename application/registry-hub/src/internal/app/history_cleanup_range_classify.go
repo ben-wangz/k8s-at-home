@@ -32,7 +32,24 @@ func (s *Service) classifyHistoryCleanupRangeEntry(ctx context.Context, preview 
 }
 
 func classifyHistoryCleanupEvent(ctx context.Context, store storage.Store, entry storage.Entry, scope historyCleanupRange) (historyCleanupRangeCandidate, bool, error) {
+	if date, ok := diagnostics.EventArchiveGenerationDate(entry.Key); ok {
+		return classifyHistoryCleanupEventArchive(ctx, store, entry, date, scope, nil)
+	}
+	if strings.HasPrefix(entry.Key, diagnostics.EventArchivePrefix) {
+		return historyCleanupRangeCandidate{}, false, nil
+	}
 	if strings.HasPrefix(entry.Key, diagnostics.BatchPrefix) {
+		date, id, valid := historyCleanupBatchIdentity(entry.Key)
+		if !valid {
+			return historyCleanupRangeCandidate{Reason: "invalid_event_batch_key"}, true, nil
+		}
+		manifest, _, manifestErr := diagnostics.ReadEventArchiveManifest(ctx, store, date)
+		if manifestErr != nil && !errors.Is(manifestErr, storage.ErrNotFound) {
+			return historyCleanupRangeCandidate{}, false, manifestErr
+		}
+		if _, archived := manifest.Batches[id]; archived {
+			return historyCleanupRangeCandidate{}, false, nil
+		}
 		batch, _, err := inventory.Read[diagnostics.EventBatch](ctx, store, entry.Key)
 		if errors.Is(err, storage.ErrNotFound) {
 			return historyCleanupRangeCandidate{}, false, nil

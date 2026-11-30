@@ -23,6 +23,13 @@ func (s *Service) saveHistoryCleanupOperation(ctx context.Context, identity hist
 			operation.EventSealTo = progress.EventSealTo
 			operation.EventWatermarkAdvanced = progress.EventWatermarkAdvanced
 			operation.EventWatermark = progress.EventWatermark
+		} else if complete {
+			operation.CutoffProgress = nil
+		} else {
+			// The cutoff cursor and its counts must commit together.
+			cutoff := progress
+			cutoff.Counts = nil
+			operation.CutoffProgress = &cutoff
 		}
 		if operation.Status != "completed" {
 			operation.Status = "running"

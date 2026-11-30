@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"registry-hub/internal/storage"
+	"time"
 )
 
 type gcReconciliationConflict struct {
@@ -29,7 +30,9 @@ func (c *gcController) ReconcileNoRun(ctx context.Context, confirmedNoExecutor b
 	if lifecycle == nil {
 		lifecycle = ctx
 	}
-	if err := storage.ProbeWithCleanupContext(ctx, lifecycle, c.service.store); err != nil {
+	probeCtx, cancelProbe := context.WithTimeout(ctx, 30*time.Second)
+	defer cancelProbe()
+	if err := storage.ProbeWithCleanupContext(probeCtx, lifecycle, c.service.store); err != nil {
 		return gcRun{}, err
 	}
 

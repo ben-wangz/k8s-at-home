@@ -30,6 +30,17 @@ func (w *Writer) HasImage(ctx context.Context, id string) (bool, error) {
 func (w *Writer) captureOpen(ctx context.Context) error {
 	_, _, err := Read[assemblyState](ctx, w.r.Store, w.key("assembly.json"))
 	if errors.Is(err, storage.ErrNotFound) {
+		return w.requireUnpublished(ctx)
+	}
+	if err != nil {
+		return err
+	}
+	return ErrIncomplete
+}
+
+func (w *Writer) requireUnpublished(ctx context.Context) error {
+	_, err := w.r.Store.Head(ctx, w.key("manifest.json"))
+	if errors.Is(err, storage.ErrNotFound) {
 		return nil
 	}
 	if err != nil {

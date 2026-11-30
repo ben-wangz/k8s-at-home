@@ -68,10 +68,20 @@ func (s *Service) historyCleanupSegmentStep(ctx, checkpointCtx context.Context, 
 	}
 	current, headErr := s.store.Head(ctx, ref.Key)
 	if errors.Is(headErr, storage.ErrNotFound) {
-		outcome := historyCleanupEntryProgress{Missing: 1}
+		count, _ := ref.cleanupSize(0)
+		outcome := historyCleanupEntryProgress{Missing: count}
+		retired, err := s.confirmRetiredHistoryCleanupArchive(ctx, ref)
+		if errors.Is(err, storage.ErrConditionFailed) {
+			return s.protectHistoryCleanupRangeCandidate(checkpointCtx, operation, progress, ref, ref.Size, "version_changed")
+		}
+		if err != nil {
+			return progress, false, err
+		}
 		if progress.SegmentStarted {
-			counts.Unconfirmed++
-			outcome.Missing = 0
+			outcome = retired
+			if outcome.Deleted == 0 {
+				counts.Unconfirmed += count
+			}
 		}
 		progress.Counts[category] = counts
 		return s.saveHistoryCleanupRangePrimary(ctx, checkpointCtx, operation, progress, ref, outcome)
@@ -79,16 +89,8 @@ func (s *Service) historyCleanupSegmentStep(ctx, checkpointCtx context.Context, 
 	if headErr != nil {
 		return progress, false, headErr
 	}
-	if historyCleanupReferenceChanged(ref, current) {
-		counts.Scanned++
-		counts.Protected++
-		counts.ProtectedBytes += current.Size
-		counts.Skipped++
-		counts.SkipReasons["version_changed"]++
-		progress.Counts[category] = counts
-		progress.SegmentOffset++
-		progress.SegmentStarted = false
-		return progress, false, s.saveHistoryCleanupOperation(checkpointCtx, operation, progress, false)
+	if len(ref.ArchiveBatchIDs) == 0 && historyCleanupReferenceChanged(ref, current) {
+		return s.protectHistoryCleanupRangeCandidate(checkpointCtx, operation, progress, ref, current.Size, "version_changed")
 	}
 	preview := historyCleanupRangePreview{ID: operation.PreviewID, Principal: operation.Principal, Category: category, EffectiveRange: scope, PolicyVersion: operation.PolicyVersion}
 	indexEntry := current
@@ -129,51 +131,40 @@ func (s *Service) historyCleanupSegmentStep(ctx, checkpointCtx context.Context, 
 		if reason == "" {
 			reason = "outside_range"
 		}
-		counts.Scanned++
-		counts.Protected++
-		counts.ProtectedBytes += current.Size
-		counts.Skipped++
-		counts.SkipReasons[reason]++
-		progress.Counts[category] = counts
-		progress.SegmentOffset++
-		progress.SegmentStarted = false
-		return progress, false, s.saveHistoryCleanupOperation(checkpointCtx, operation, progress, false)
+		return s.protectHistoryCleanupRangeCandidate(checkpointCtx, operation, progress, ref, current.Size, reason)
 	}
-	counts.Eligible++
-	counts.EligibleBytes += current.Size
 	if !progress.SegmentStarted {
+		eligibleCount, eligibleBytes := candidate.Reference.cleanupSize(current.Size)
+		counts.Eligible += eligibleCount
+		counts.EligibleBytes += eligibleBytes
+		progress.Counts[category] = counts
 		progress.SegmentStarted = true
 		if err := s.saveHistoryCleanupOperation(checkpointCtx, operation, progress, false); err != nil {
 			return progress, false, err
 		}
 	}
-	outcome, deleteErr := s.deleteHistoryCleanupRangePrimary(ctx, category, current, ref)
-	conflicted := errors.Is(deleteErr, storage.ErrConditionFailed)
-	if conflicted {
-		counts.Protected++
-		counts.ProtectedBytes += current.Size
-		counts.SkipReasons["version_changed"]++
-		outcome.Skipped++
-		deleteErr = nil
+	deleteRef := ref
+	if candidate.Reference.Key != "" {
+		deleteRef = candidate.Reference
+	}
+	outcome, deleteErr := s.deleteHistoryCleanupRangePrimary(ctx, category, current, deleteRef)
+	if errors.Is(deleteErr, storage.ErrConditionFailed) {
+		return s.protectHistoryCleanupRangeCandidate(checkpointCtx, operation, progress, deleteRef, current.Size, "version_changed")
 	}
 	if deleteErr != nil {
 		return progress, false, deleteErr
 	}
-	progress.Counts[category] = counts
 	if outcome.Deleted > 0 || outcome.Missing > 0 {
-		return s.saveHistoryCleanupRangePrimary(ctx, checkpointCtx, operation, progress, ref, outcome)
+		return s.saveHistoryCleanupRangePrimary(ctx, checkpointCtx, operation, progress, deleteRef, outcome)
 	}
-	counts.Scanned++
 	counts.Skipped += outcome.Skipped
-	if category == "storage_snapshot_history" && outcome.Skipped > 0 && !conflicted {
+	if category == "storage_snapshot_history" && outcome.Skipped > 0 {
 		counts.Protected++
 		counts.ProtectedBytes += current.Size
 		counts.SkipReasons["snapshot_children_remaining"]++
 	}
 	progress.Counts[category] = counts
-	progress.SegmentOffset++
-	progress.SegmentStarted = false
-	return progress, false, s.saveHistoryCleanupOperation(checkpointCtx, operation, progress, false)
+	return s.finishHistoryCleanupRangeCandidate(checkpointCtx, operation, progress)
 }
 
 func (s *Service) advanceHistoryCleanupEventSeal(ctx, checkpointCtx context.Context, operation historyCleanupOperation, progress historyCleanupProgress, scope historyCleanupRange) (historyCleanupProgress, error) {

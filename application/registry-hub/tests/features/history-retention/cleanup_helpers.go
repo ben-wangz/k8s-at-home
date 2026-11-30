@@ -136,8 +136,13 @@ func exerciseRangeCleanup(ctx context.Context, environment testkit.CaseContext, 
 		if err != nil {
 			return "", nil, "", err
 		}
-		if testkit.Int(completed["deleted"]) != rangeFixtureEvents || testkit.Int(completed["missing"]) != 0 {
-			return "", nil, "", fmt.Errorf("range cleanup did not delete every seeded event: %v", completed)
+		counts := testkit.Map(testkit.Map(completed["counts"])["diagnostic_events"])
+		settled := testkit.Int(counts["deleted"]) + testkit.Int(counts["missing"]) + testkit.Int(counts["unconfirmed"])
+		if settled != rangeFixtureEvents || testkit.Int(counts["failed"]) != 0 || testkit.Int(counts["skipped"]) != 0 {
+			return "", nil, "", fmt.Errorf("range cleanup did not account for every seeded event: %v", completed)
+		}
+		if err := verifyRangeEventsRemoved(ctx, environment, from); err != nil {
+			return "", nil, "", err
 		}
 	} else {
 		return "", nil, "", fmt.Errorf("range preview did not include the seeded events: %v", preview)

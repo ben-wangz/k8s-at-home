@@ -14,7 +14,7 @@ backend:
   image:
     registry: ghcr.io
     repository: ben-wangz/k8s-at-home-registry-hub-backend
-    tag: 0.2.32
+    tag: 0.2.33
     digest: ""
     pullPolicy: IfNotPresent
   serviceAccount:
@@ -53,6 +53,8 @@ backend:
     eventBatchDailyCriticalReserveCount: 32
     eventBatchGlobalCriticalReserveBytes: 8388608
     eventBatchGlobalCriticalReserveCount: 256
+    eventArchiveMaxBytes: 262144
+    eventCompactionEnabled: false
     eventRetentionSeconds: 604800
     eventBudgetRetentionSeconds: 691200
     collectionRetentionSeconds: 2592000

@@ -94,6 +94,9 @@ func (s *Service) runInventory(ctx context.Context) {
 }
 
 func (s *Service) runInventoryLeader(ctx context.Context, leader lease.Lease) error {
+	ctx = inventory.WithWriteGuard(ctx, func(check context.Context) error {
+		return s.tasks.Leases().Validate(check, leader)
+	})
 	initial, finish, ok := s.beginBackgroundUnit(ctx, "inventory_builder", 15*time.Second)
 	if !ok {
 		return errBackgroundAdmissionYield
@@ -114,7 +117,7 @@ func (s *Service) runInventoryLeader(ctx context.Context, leader lease.Lease) er
 			return err
 		}
 		if s.inventoryIdle(&checkpoint) {
-			s.maintainInventory(ctx, &checkpoint)
+			s.maintainInventory(ctx, &checkpoint, availability.pendingID())
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
@@ -143,7 +146,7 @@ func (s *Service) runInventoryLeader(ctx context.Context, leader lease.Lease) er
 		if err != nil {
 			return err
 		}
-		s.maintainInventory(ctx, &checkpoint)
+		s.maintainInventory(ctx, &checkpoint, availability.pendingID())
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -157,7 +160,10 @@ func (s *Service) advanceInventory(ctx context.Context, leader lease.Lease, stat
 	if err := s.tasks.Leases().Validate(ctx, leader); err != nil {
 		return err
 	}
+	var buildID string
+	lastPublished := state.LastPublishedAt
 	if state.Build != nil {
+		buildID = state.Build.SnapshotID
 		ctx = withStorageReason(ctx, "inventory_snapshot_build")
 	} else if !state.Scan.Complete || state.NextReconcileAt.IsZero() || !time.Now().Before(state.NextReconcileAt) {
 		ctx = withStorageReason(ctx, "inventory_full_reconcile")
@@ -224,9 +230,17 @@ func (s *Service) advanceInventory(ctx context.Context, leader lease.Lease, stat
 		*old = *state
 		return nil
 	})
-	if err == nil && s.metrics != nil && s.metrics.inventory != nil {
+	if err != nil {
+		return err
+	}
+	if s.metrics != nil && s.metrics.inventory != nil {
 		s.metrics.inventory.progress.Set(float64(state.ProgressAt.Unix()))
 		s.metrics.inventory.steps.Set(float64(state.Steps))
 	}
-	return err
+	if buildID != "" && state.Build == nil && !lastPublished.Equal(state.LastPublishedAt) {
+		if err := s.cleanupPublishedInventoryInputs(ctx, buildID); err != nil {
+			s.backgroundEvent("inventory_builder", "published_inputs_cleanup_failed", err)
+		}
+	}
+	return nil
 }

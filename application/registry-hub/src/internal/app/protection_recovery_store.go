@@ -128,6 +128,10 @@ func (s *recoveryStore) ListMetadata(ctx context.Context, prefix, token string, 
 	return storage.Scan(ctx, s.Store, prefix, token, limit)
 }
 
+func (s *recoveryStore) ListAfter(ctx context.Context, prefix, after string, limit int) ([]storage.Entry, error) {
+	return storage.ScanAfter(ctx, s.Store, prefix, after, limit)
+}
+
 func (s *recoveryStore) Fingerprint(ctx context.Context, key string) (storage.Entry, string, error) {
 	if source, ok := s.Store.(storage.Fingerprinter); ok {
 		return source.Fingerprint(ctx, key)

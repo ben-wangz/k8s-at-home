@@ -161,6 +161,16 @@ func (log BatchLog) appendLocked(ctx context.Context, batch EventBatch, data []b
 	if err := log.reserve(ctx, batch.ID, reservation); err != nil {
 		return EventBatch{}, err
 	}
+	archived, found, err := ReadArchivedEventBatch(ctx, log.Store, batch.Date, batch.ID)
+	if err != nil {
+		return EventBatch{}, err
+	}
+	if found {
+		if archived.ContentSHA256 != batch.ContentSHA256 {
+			return EventBatch{}, storage.ErrCorruptObject
+		}
+		return archived, nil
+	}
 	if err := inventory.ValidateWriteGuard(ctx); err != nil {
 		return EventBatch{}, err
 	}

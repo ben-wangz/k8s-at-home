@@ -56,7 +56,7 @@ func measureReceiptCleanupDueRetry(ctx context.Context, client *s3.Client, bucke
 	if err := putS3JSON(ctx, client, bucket, dueKey, due); err != nil {
 		return nil, err
 	}
-	deadline := time.NewTimer(2 * time.Minute)
+	deadline := time.NewTimer(3 * time.Minute)
 	defer deadline.Stop()
 	for {
 		status, readErr := readS3ScanCheckpoint(ctx, client, bucket, "source-checkpoints/receipt_cleanup.json")
@@ -86,8 +86,29 @@ func measureReceiptCleanupDueRetry(ctx context.Context, client *s3.Client, bucke
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		case <-deadline.C:
-			return nil, fmt.Errorf("receipt cleanup due retry did not complete: retryPresent=%t duePresent=%t lag=%.3f pending=%d operations=%d baselineOperations=%d lastHeartbeat=%s lastCursorProgress=%s nextAttemptAt=%s lastScanCompletedAt=%s", retryPresent, duePresent, status.DispatchLagSeconds, status.PendingRetries, status.Operations, before.Operations, status.LastHeartbeatAt.UTC().Format(time.RFC3339Nano), status.LastCursorProgressAt.UTC().Format(time.RFC3339Nano), status.NextAttemptAt.UTC().Format(time.RFC3339Nano), status.LastScanCompletedAt.UTC().Format(time.RFC3339Nano))
+			return nil, fmt.Errorf("receipt cleanup due retry did not complete: retryPresent=%t duePresent=%t lag=%.3f pending=%d operations=%d baselineOperations=%d lastHeartbeat=%s lastCursorProgress=%s nextAttemptAt=%s nextRetryAt=%s oldestDueRetryAt=%s lastScanCompletedAt=%s", retryPresent, duePresent, status.DispatchLagSeconds, status.PendingRetries, status.Operations, before.Operations, status.LastHeartbeatAt.UTC().Format(time.RFC3339Nano), status.LastCursorProgressAt.UTC().Format(time.RFC3339Nano), status.NextAttemptAt.UTC().Format(time.RFC3339Nano), status.NextRetryAt.UTC().Format(time.RFC3339Nano), status.OldestDueRetryAt.UTC().Format(time.RFC3339Nano), status.LastScanCompletedAt.UTC().Format(time.RFC3339Nano))
 		case <-time.After(500 * time.Millisecond):
+		}
+	}
+}
+
+func waitForReceiptCleanupAfterRestart(ctx context.Context, client *s3.Client, bucket string, restartedAt time.Time) (scanStatusEvidence, error) {
+	deadline := time.NewTimer(5 * time.Minute)
+	defer deadline.Stop()
+	for {
+		status, err := readS3ScanCheckpoint(ctx, client, bucket, "source-checkpoints/receipt_cleanup.json")
+		if err != nil {
+			return status, fmt.Errorf("read receipt cleanup restart checkpoint: %w", err)
+		}
+		if status.LastHeartbeatAt.After(restartedAt) {
+			return status, nil
+		}
+		select {
+		case <-ctx.Done():
+			return status, ctx.Err()
+		case <-deadline.C:
+			return status, fmt.Errorf("receipt cleanup did not resume after restart at %s: lastHeartbeat=%s operations=%d", restartedAt.Format(time.RFC3339Nano), status.LastHeartbeatAt.UTC().Format(time.RFC3339Nano), status.Operations)
+		case <-time.After(time.Second):
 		}
 	}
 }

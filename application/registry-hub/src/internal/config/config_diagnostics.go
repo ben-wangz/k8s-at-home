@@ -13,6 +13,8 @@ type Diagnostics struct {
 	EventBatchDailyCriticalCount  int64
 	EventBatchGlobalCriticalBytes int64
 	EventBatchGlobalCriticalCount int64
+	EventArchiveMaxBytes          int64
+	EventCompactionEnabled        bool
 	EventRetention                time.Duration
 	EventBudgetRetention          time.Duration
 	CollectedReceiptRetention     time.Duration
@@ -43,6 +45,7 @@ func DefaultDiagnostics() Diagnostics {
 		EventBatchDailyCriticalCount:  32,
 		EventBatchGlobalCriticalBytes: 8 << 20,
 		EventBatchGlobalCriticalCount: 256,
+		EventArchiveMaxBytes:          256 << 10,
 		EventRetention:                7 * 24 * time.Hour,
 		EventBudgetRetention:          8 * 24 * time.Hour,
 		CollectedReceiptRetention:     30 * 24 * time.Hour,
@@ -90,6 +93,9 @@ func (c Diagnostics) WithDefaults() Diagnostics {
 	}
 	if c.EventBatchGlobalCriticalCount <= 0 {
 		c.EventBatchGlobalCriticalCount = defaults.EventBatchGlobalCriticalCount
+	}
+	if c.EventArchiveMaxBytes <= 0 {
+		c.EventArchiveMaxBytes = defaults.EventArchiveMaxBytes
 	}
 	if c.EventRetention <= 0 {
 		c.EventRetention = defaults.EventRetention

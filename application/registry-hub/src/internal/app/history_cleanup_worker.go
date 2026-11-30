@@ -42,6 +42,9 @@ func (s *Service) historyCleanupStep(ctx context.Context, job *workqueue.Job) (a
 	if operation.Status == "completed" {
 		return progress, true, nil
 	}
+	if operation.SegmentID == "" && operation.CutoffProgress != nil {
+		progress = *operation.CutoffProgress
+	}
 	if operation.Counts != nil {
 		progress.Counts = operation.Counts
 	}
@@ -78,15 +81,25 @@ func (s *Service) historyCleanupStep(ctx context.Context, job *workqueue.Job) (a
 		}
 		return segmentProgress, done, err
 	}
+	return s.historyCleanupCutoffStep(ctx, operation, progress)
+}
+
+func (s *Service) historyCleanupCutoffStep(ctx context.Context, operation historyCleanupOperation, progress historyCleanupProgress) (historyCleanupProgress, bool, error) {
 	if progress.CategoryIndex >= len(operation.Categories) {
 		if err := s.saveHistoryCleanupOperation(ctx, operation, progress, true); err != nil {
 			return progress, false, err
 		}
 		return progress, true, nil
 	}
+	if progress.CategoryIndex < 0 {
+		return progress, false, storage.ErrCorruptObject
+	}
 	category := operation.Categories[progress.CategoryIndex]
+	if progress.CutoffArchive != nil {
+		return s.finishCutoffEventArchive(ctx, operation, progress, category)
+	}
 	prefixes := historyCleanupPrefixes(category)
-	if progress.PrefixIndex >= len(prefixes) {
+	if progress.PrefixIndex < 0 || progress.PrefixIndex >= len(prefixes) {
 		return progress, false, storage.ErrCorruptObject
 	}
 	if category == "diagnostic_events" && operation.Range.From.Before(operation.Range.To) && !progress.EventWatermarkAdvanced {
@@ -159,11 +172,22 @@ func (s *Service) historyCleanupStep(ctx context.Context, job *workqueue.Job) (a
 	if err != nil {
 		return progress, false, err
 	}
+	if candidate.Ignore {
+		progress.Counts[category] = counts
+		progress.Cursor.Advance()
+		return progress, false, s.saveHistoryCleanupOperation(ctx, operation, progress, false)
+	}
 	if !candidate.Eligible {
 		counts.Protected++
 		counts.ProtectedBytes += entry.Size
 		counts.Skipped++
 		counts.SkipReasons[candidate.Reason]++
+	} else if candidate.Archive != nil {
+		counts.Eligible += candidate.Archive.LogicalCount
+		counts.EligibleBytes += candidate.Archive.LogicalBytes
+		progress.Counts[category] = counts
+		progress.CutoffArchive = candidate.Archive
+		return progress, false, s.saveHistoryCleanupOperation(ctx, operation, progress, false)
 	} else {
 		counts.Eligible++
 		counts.EligibleBytes += entry.Size

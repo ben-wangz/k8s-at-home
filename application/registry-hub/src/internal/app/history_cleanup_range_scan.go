@@ -24,6 +24,10 @@ func historyCleanupRangePrefixes(category string, scope historyCleanupRange) []s
 			date := day.Format("20060102")
 			prefixes = append(prefixes, diagnostics.Prefix+"events/"+date+"/", diagnostics.BatchPrefix+date+"/")
 		}
+		// Append archive prefixes to preserve the positions in existing checkpoints.
+		for day := scope.From.Truncate(24 * time.Hour); day.Before(scope.To); day = day.Add(24 * time.Hour) {
+			prefixes = append(prefixes, diagnostics.EventArchiveObjectPrefix(day.Format("20060102")))
+		}
 		return prefixes
 	case "terminal_work_history":
 		return []string{terminalWorkHistoryOrderPrefix}
@@ -100,11 +104,29 @@ func (s *Service) scanHistoryCleanupRangeBatch(ctx context.Context, preview hist
 				if !added {
 					return true, nil
 				}
+				if candidate.ProtectedCount > 0 {
+					progress.Counts.Protected += candidate.ProtectedCount
+					progress.Counts.ProtectedBytes += candidate.ProtectedBytes
+					progress.Counts.Skipped += candidate.ProtectedCount
+					for reason, amount := range candidate.ProtectedReasons {
+						progress.Counts.SkipReasons[reason] += amount
+					}
+				}
 			} else if candidate.Reason != "outside_range" {
-				progress.Counts.Protected++
-				progress.Counts.ProtectedBytes += entry.Size
-				progress.Counts.Skipped++
-				progress.Counts.SkipReasons[candidate.Reason]++
+				count, bytes := candidate.ProtectedCount, candidate.ProtectedBytes
+				if count <= 0 {
+					count, bytes = 1, entry.Size
+				}
+				progress.Counts.Protected += count
+				progress.Counts.ProtectedBytes += bytes
+				progress.Counts.Skipped += count
+				if len(candidate.ProtectedReasons) > 0 {
+					for reason, amount := range candidate.ProtectedReasons {
+						progress.Counts.SkipReasons[reason] += amount
+					}
+				} else {
+					progress.Counts.SkipReasons[candidate.Reason] += count
+				}
 			}
 		}
 		progress.Scanned++
@@ -132,9 +154,12 @@ func historyCleanupRangePassed(category, key string, from time.Time) bool {
 }
 
 type historyCleanupRangeCandidate struct {
-	Eligible  bool
-	Reason    string
-	Reference historyCleanupCandidateRef
+	Eligible         bool
+	Reason           string
+	Reference        historyCleanupCandidateRef
+	ProtectedCount   int64
+	ProtectedBytes   int64
+	ProtectedReasons map[string]int64
 }
 
 func appendHistoryCleanupCandidate(progress *historyCleanupRangeProgress, candidate historyCleanupCandidateRef) (bool, error) {
@@ -162,8 +187,12 @@ func appendHistoryCleanupCandidate(progress *historyCleanupRangeProgress, candid
 	progress.SegmentItems++
 	progress.SegmentObjects += objects
 	progress.SegmentBytes += bytes
-	progress.Counts.Eligible += int64(objects)
-	progress.Counts.EligibleBytes += bytes
+	eligibleCount, eligibleBytes := int64(objects), bytes
+	if candidate.LogicalCount > 0 {
+		eligibleCount, eligibleBytes = candidate.LogicalCount, candidate.LogicalBytes
+	}
+	progress.Counts.Eligible += eligibleCount
+	progress.Counts.EligibleBytes += eligibleBytes
 	if !candidate.At.IsZero() && (progress.Counts.OldestEligibleAt == nil || candidate.At.Before(*progress.Counts.OldestEligibleAt)) {
 		progress.Counts.OldestEligibleAt = &candidate.At
 	}

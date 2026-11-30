@@ -16,7 +16,7 @@ func (s *Service) deleteHistoryEntryConditional(ctx context.Context, entry stora
 		if err != nil {
 			return false, false, err
 		}
-		if entry.ModTime != current.ModTime || entry.Size != current.Size {
+		if historyCleanupEntryChanged(entry, current) {
 			return false, false, storage.ErrConditionFailed
 		}
 		entry = current

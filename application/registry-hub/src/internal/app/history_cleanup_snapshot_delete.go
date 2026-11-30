@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"registry-hub/internal/diagnostics"
 	"strings"
 	"time"
 
@@ -11,12 +12,19 @@ import (
 )
 
 func (s *Service) recheckHistoryCleanupCandidate(ctx context.Context, preview historyCleanupRangePreview, entry storage.Entry, ref historyCleanupCandidateRef) (historyCleanupRangeCandidate, bool, error) {
+	if preview.Category == "diagnostic_events" && len(ref.ArchiveBatchIDs) > 0 {
+		date, ok := diagnostics.EventArchiveGenerationDate(entry.Key)
+		if !ok || historyCleanupReferenceChanged(ref, entry) {
+			return historyCleanupRangeCandidate{Reason: "version_changed"}, true, nil
+		}
+		return classifyHistoryCleanupEventArchive(ctx, s.store, entry, date, preview.EffectiveRange, ref.ArchiveBatchIDs)
+	}
 	if preview.Category != "storage_snapshot_history" {
 		if age := s.historyCleanupMinimumAge(preview.Category); age > 0 {
 			preview.EffectiveRange = s.effectiveHistoryCleanupRange(preview.Category, preview.EffectiveRange, time.Now().UTC())
 		}
 		candidate, inRange, err := s.classifyHistoryCleanupRangeEntry(ctx, preview, entry, &historyCleanupRangeProgress{})
-		if err == nil && candidate.Eligible && (candidate.Reference.Key != ref.Key ||
+		if err == nil && candidate.Eligible && (candidate.Reference.Key != ref.Key || len(ref.ArchiveBatchIDs) == 0 &&
 			historyCleanupReferenceChanged(ref, historyCleanupCandidateEntry(candidate.Reference))) {
 			return historyCleanupRangeCandidate{Reason: "version_changed"}, true, nil
 		}

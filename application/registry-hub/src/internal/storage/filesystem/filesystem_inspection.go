@@ -47,3 +47,8 @@ func fileFingerprint(info os.FileInfo) (string, error) {
 func (s *Store) ListMetadata(ctx context.Context, prefix, token string, limit int) ([]storage.Entry, string, error) {
 	return s.scanMetadata(ctx, prefix, token, limit)
 }
+
+func (s *Store) ListAfter(ctx context.Context, prefix, after string, limit int) ([]storage.Entry, error) {
+	entries, _, err := s.scanMetadata(ctx, prefix, after, limit)
+	return entries, err
+}

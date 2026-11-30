@@ -173,3 +173,41 @@ func TestExpiredLeaseAllowsOnlyOneFencedSuccessor(t *testing.T) {
 		t.Fatalf("previous leader renewal error = %v, want ErrLost", err)
 	}
 }
+
+func TestDeleteReleasedRequiresMatchingOwnerAndFence(t *testing.T) {
+	store, err := filesystem.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	manager := NewManager(store)
+	ctx := context.Background()
+	holder, err := manager.Acquire(ctx, "diagnostics/event-batch-writer/20261127", "writer-a", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.Release(ctx, holder); err != nil {
+		t.Fatal(err)
+	}
+	wrong := holder
+	wrong.Owner = "writer-b"
+	if deleted, err := manager.DeleteReleased(ctx, wrong); err != nil || deleted {
+		t.Fatalf("delete with wrong owner = %t, %v", deleted, err)
+	}
+	successor, err := manager.Acquire(ctx, "diagnostics/event-batch-writer/20261127", "writer-b", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if deleted, err := manager.DeleteReleased(ctx, holder); err != nil || deleted {
+		t.Fatalf("old owner deleted successor lease = %t, %v", deleted, err)
+	}
+	if err := manager.Validate(ctx, successor); err != nil {
+		t.Fatalf("successor lease was removed: %v", err)
+	}
+	if err := manager.Release(ctx, successor); err != nil {
+		t.Fatal(err)
+	}
+	if deleted, err := manager.DeleteReleased(ctx, successor); err != nil || !deleted {
+		t.Fatalf("delete matching released lease = %t, %v", deleted, err)
+	}
+}

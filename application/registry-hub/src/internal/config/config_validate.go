@@ -38,6 +38,9 @@ func (c Config) Validate() error {
 		diagnostics.EventBatchGlobalCriticalBytes > diagnostics.EventBatchGlobalBytes || diagnostics.EventBatchGlobalCriticalCount > diagnostics.EventBatchGlobalCount {
 		return errors.New("diagnostic event batch critical reserves must fit within their daily and global limits")
 	}
+	if diagnostics.EventArchiveMaxBytes != 0 && (diagnostics.EventArchiveMaxBytes < 64<<10+1024 || diagnostics.EventArchiveMaxBytes > 32<<20) {
+		return errors.New("REGISTRY_HUB_DIAGNOSTIC_EVENT_ARCHIVE_MAX_BYTES must be between 66560 and 33554432 bytes")
+	}
 	for _, retention := range []struct {
 		name  string
 		value time.Duration

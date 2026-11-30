@@ -141,6 +141,8 @@ func historyCleanupEventDate(key string) (string, bool) {
 			return "", false
 		}
 		date = parts[0]
+	case strings.HasPrefix(key, diagnostics.EventArchivePrefix):
+		return diagnostics.EventArchiveGenerationDate(key)
 	default:
 		return "", false
 	}
@@ -151,7 +153,7 @@ func historyCleanupEventDate(key string) (string, bool) {
 func historyCleanupCoverage(category string) string {
 	switch category {
 	case "diagnostic_events":
-		return "legacy events and validated batch objects; whole UTC partitions before the cutoff date only"
+		return "legacy events, physical batches, and archived batches in whole UTC partitions before the cutoff date"
 	case "terminal_work_history":
 		return "terminal projections and full receipts passing receipt, reference, outbox, and execution-fact guards"
 	case "terminal_transfer_history":

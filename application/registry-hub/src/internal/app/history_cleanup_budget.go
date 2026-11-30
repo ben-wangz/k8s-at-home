@@ -22,6 +22,8 @@ type historyCleanupRequestBudget struct {
 	remaining int
 }
 
+const historyCleanupCheckpointReserve = 16
+
 func withHistoryCleanupRequestBudget(ctx context.Context, limit int) context.Context {
 	return context.WithValue(ctx, historyCleanupRequestBudgetKey{}, &historyCleanupRequestBudget{remaining: limit})
 }
@@ -39,11 +41,21 @@ func consumeHistoryCleanupStorageRequest(ctx context.Context) error {
 	defer budget.mu.Unlock()
 	reserve := 0
 	if checkpoint, _ := ctx.Value(historyCleanupCheckpointRequestKey{}).(bool); !checkpoint {
-		reserve = 16
+		reserve = historyCleanupCheckpointReserve
 	}
 	if budget.remaining <= reserve {
 		return errHistoryCleanupRequestBudget
 	}
 	budget.remaining--
 	return nil
+}
+
+func historyCleanupRequestsAvailable(ctx context.Context, count int) bool {
+	budget, ok := ctx.Value(historyCleanupRequestBudgetKey{}).(*historyCleanupRequestBudget)
+	if !ok {
+		return true
+	}
+	budget.mu.Lock()
+	defer budget.mu.Unlock()
+	return budget.remaining-historyCleanupCheckpointReserve >= count
 }

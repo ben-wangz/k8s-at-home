@@ -108,3 +108,35 @@ func TestSnapshotMembersAreCapturedAndCountedOnce(t *testing.T) {
 		t.Fatalf("retry overwrote captured payload: %v", err)
 	}
 }
+
+func TestSnapshotCaptureRejectsPublishedIDAfterAssemblyRemoval(t *testing.T) {
+	ctx := context.Background()
+	repo := testRepository(t)
+	writer := repo.NewWriter(time.Now().UTC(), time.Hour, 1)
+	first := Image{ID: ID("reference", "first"), Scope: "reference"}
+	if err := writer.AddImage(ctx, first, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	assembleTestSnapshot(t, writer)
+	if err := writer.Publish(ctx, true, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.Store.Delete(ctx, writer.key("assembly.json")); err != nil {
+		t.Fatal(err)
+	}
+	late := Image{ID: ID("reference", "late"), Scope: "reference"}
+	if err := writer.AddImage(ctx, late, nil, nil); !errors.Is(err, ErrIncomplete) {
+		t.Fatalf("capture after publication was accepted: %v", err)
+	}
+	if _, _, err := Read[snapshotMember](ctx, repo.Store, writer.key("captures/"+late.ID+".json")); !errors.Is(err, storage.ErrNotFound) {
+		t.Fatalf("late member was written: %v", err)
+	}
+	for _, assemble := range []func(context.Context, int) (bool, error){writer.Assemble, writer.AssembleStep} {
+		if _, err := assemble(ctx, 1); !errors.Is(err, ErrIncomplete) {
+			t.Fatalf("assembly reopened after publication: %v", err)
+		}
+	}
+	if _, err := repo.Store.Head(ctx, writer.key("assembly.json")); !errors.Is(err, storage.ErrNotFound) {
+		t.Fatalf("assembly state was recreated: %v", err)
+	}
+}

@@ -55,8 +55,14 @@ func (s *Service) inspectReclaimEvidence(ctx context.Context, entry storage.Entr
 	}
 	if object.Category == "diagnostic_events" {
 		object.Cleaner = "diagnostic_retention_events"
-		if strings.HasPrefix(entry.Key, diagnostics.BatchPrefix) {
+		switch {
+		case strings.HasPrefix(entry.Key, diagnostics.BatchPrefix):
 			object.Cleaner = "diagnostic_retention_event_batches"
+		case strings.HasPrefix(entry.Key, diagnostics.EventArchivePrefix):
+			object.Cleaner = diagnosticEventArchiveRetentionWorker
+			object.CleanerURL = "/api/v1/workers/" + object.Cleaner
+			object.ReclaimState, object.ReclaimReason = "blocked", "archive_expiry_requires_source_ages_and_manifest_review"
+			return
 		}
 		object.CleanerURL = "/api/v1/workers/" + object.Cleaner
 		object.ReclaimState, object.ReclaimReason = "blocked", "event_retention_not_elapsed"

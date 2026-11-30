@@ -68,14 +68,17 @@ type historyCleanupRange struct {
 }
 
 type historyCleanupCandidateRef struct {
-	Key         string                      `json:"key"`
-	Version     string                      `json:"version"`
-	Fingerprint string                      `json:"fingerprint,omitempty"`
-	ModTime     int64                       `json:"modTime"`
-	Size        int64                       `json:"size"`
-	At          time.Time                   `json:"at,omitempty"`
-	Index       *historyCleanupCandidateRef `json:"index,omitempty"`
-	Manifest    *historyCleanupCandidateRef `json:"manifest,omitempty"`
+	Key             string                      `json:"key"`
+	Version         string                      `json:"version"`
+	Fingerprint     string                      `json:"fingerprint,omitempty"`
+	ModTime         int64                       `json:"modTime"`
+	Size            int64                       `json:"size"`
+	At              time.Time                   `json:"at,omitempty"`
+	Index           *historyCleanupCandidateRef `json:"index,omitempty"`
+	Manifest        *historyCleanupCandidateRef `json:"manifest,omitempty"`
+	ArchiveBatchIDs []string                    `json:"archiveBatchIDs,omitempty"`
+	LogicalCount    int64                       `json:"logicalCount,omitempty"`
+	LogicalBytes    int64                       `json:"logicalBytes,omitempty"`
 }
 
 type historyCleanupSegment struct {

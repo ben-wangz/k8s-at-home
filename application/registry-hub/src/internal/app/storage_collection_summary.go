@@ -72,7 +72,11 @@ func applyStorageOutputSummary(state *storageCollection) {
 			continue
 		}
 		key := storageUsageKey(usage)
-		state.Usage[key] = combineStorageUsage(state.Usage[key], usage)
+		if previous, exists := state.Usage[key]; exists {
+			state.Usage[key] = combineStorageUsage(previous, usage)
+		} else {
+			state.Usage[key] = usage
+		}
 	}
 	state.PendingSummary = storageUsage{}
 	state.PendingSummaries = nil

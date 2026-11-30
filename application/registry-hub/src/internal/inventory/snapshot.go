@@ -86,6 +86,9 @@ func (w *Writer) key(suffix string) string {
 }
 
 func (r *Repository) Immutable(ctx context.Context, key string, value any) error {
+	if err := ValidateWriteGuard(ctx); err != nil {
+		return err
+	}
 	data, err := json.Marshal(value)
 	if err != nil {
 		return err

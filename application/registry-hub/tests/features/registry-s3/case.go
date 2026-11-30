@@ -112,7 +112,8 @@ func Run(ctx context.Context, environment testkit.CaseContext) error {
 	}
 	registry = support.NewRegistryClient(environment)
 	if err := verifyArtifact(ctx, registry, repository, "s3-roundtrip", manifest, manifestDigest, largeBlob, largeBlobDigest); err != nil {
-		return fmt.Errorf("artifact did not survive Registry restart: %w", err)
+		logs, logErr := testkit.Command(ctx, "kubectl", "-n", environment.Namespace, "logs", "deployment/"+environment.Fullname, "-c", "backend", "--tail=50")
+		return fmt.Errorf("artifact read after Registry restart failed: %w; backend log error: %v; backend logs: %s", err, logErr, logs.Stdout)
 	}
 	after, err := listDistributionObjects(ctx, client, bucket)
 	if err != nil {

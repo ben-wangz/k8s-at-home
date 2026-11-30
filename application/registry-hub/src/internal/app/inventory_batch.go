@@ -91,7 +91,7 @@ func (s *Service) inventoryIdle(state *inventoryCheckpoint) bool {
 	return state.NextScanAt.After(time.Now())
 }
 
-func (s *Service) maintainInventory(ctx context.Context, state *inventoryCheckpoint) {
+func (s *Service) maintainInventory(ctx context.Context, state *inventoryCheckpoint, pendingPlaceholder string) {
 	if state.NextMaintenanceAt.After(time.Now()) {
 		return
 	}
@@ -115,7 +115,7 @@ func (s *Service) maintainInventory(ctx context.Context, state *inventoryCheckpo
 		if !complete[phase] {
 			switch phase {
 			case 0:
-				complete[phase], err = s.cleanupInventorySnapshots(ctx, "")
+				complete[phase], err = s.cleanupInventorySnapshots(ctx, "", pendingPlaceholder)
 			case 1:
 				complete[phase], err = s.cleanupInventoryWork(ctx)
 			case 2:

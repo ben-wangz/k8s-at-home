@@ -41,6 +41,30 @@ func (s *Store) DeleteIfMatch(ctx context.Context, key, version string) error {
 }
 
 func (s *Store) List(ctx context.Context, prefix, token string, limit int) ([]storage.Entry, string, error) {
+	return s.list(ctx, prefix, token, "", limit)
+}
+
+func (s *Store) ListAfter(ctx context.Context, prefix, after string, limit int) ([]storage.Entry, error) {
+	var entries []storage.Entry
+	token := ""
+	for len(entries) < limit {
+		page, next, err := s.list(ctx, prefix, token, after, limit-len(entries))
+		if err != nil {
+			return nil, err
+		}
+		entries = append(entries, page...)
+		if next == "" {
+			break
+		}
+		if next == token {
+			return nil, storage.ErrUnavailable
+		}
+		token = next
+	}
+	return entries, nil
+}
+
+func (s *Store) list(ctx context.Context, prefix, token, after string, limit int) ([]storage.Entry, string, error) {
 	remotePrefix, err := s.objectKeyPrefix(prefix)
 	if err != nil {
 		return nil, "", err
@@ -51,6 +75,12 @@ func (s *Store) List(ctx context.Context, prefix, token string, limit int) ([]st
 	input := &s3.ListObjectsV2Input{Bucket: aws.String(s.bucket), Prefix: aws.String(remotePrefix), MaxKeys: aws.Int32(int32(limit))}
 	if token != "" {
 		input.ContinuationToken = aws.String(token)
+	} else if after != "" {
+		startAfter, err := s.objectKey(after)
+		if err != nil {
+			return nil, "", err
+		}
+		input.StartAfter = aws.String(startAfter)
 	}
 	result, err := s.client.ListObjectsV2(ctx, input)
 	if err != nil {

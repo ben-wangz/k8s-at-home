@@ -71,7 +71,7 @@ func TestInventoryMaintenanceYieldsBeforeStartingAnotherStorageUnit(t *testing.T
 	f.service.cfg.Inventory.BatchSize = 1000
 	f.service.cfg.Inventory.BatchTimeout = 20 * time.Second
 	state := inventoryCheckpoint{}
-	f.service.maintainInventory(ctx, &state)
+	f.service.maintainInventory(ctx, &state, "")
 	if store.timeouts != 0 || inventoryEventCount(t, f.service, "inventory_maintenance_failed") != 0 || inventoryEventCount(t, f.service, "inventory_maintenance_budget_yield") != 1 {
 		t.Fatalf("normal budget yield became a failure: timeouts=%d", store.timeouts)
 	}
@@ -86,7 +86,7 @@ func TestInventoryMaintenanceStorageFailuresRemainVisible(t *testing.T) {
 	f := newStagedAcceptanceFixture(t, 1<<20)
 	enableInventory(f)
 	f.service.store = &inventoryMaintenanceStore{Store: f.service.store, fail: true}
-	f.service.maintainInventory(context.Background(), &inventoryCheckpoint{})
+	f.service.maintainInventory(context.Background(), &inventoryCheckpoint{}, "")
 	if inventoryEventCount(t, f.service, "inventory_maintenance_failed") != 1 || inventoryEventCount(t, f.service, "inventory_maintenance_budget_yield") != 0 {
 		t.Fatal("real storage timeout was classified as a normal maintenance yield")
 	}

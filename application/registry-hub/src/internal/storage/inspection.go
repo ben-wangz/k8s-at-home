@@ -22,3 +22,38 @@ func Scan(ctx context.Context, store Store, prefix, token string, limit int) ([]
 	}
 	return store.List(ctx, prefix, token, limit)
 }
+
+// ScanAfter returns up to limit entries whose keys sort after the supplied key.
+func ScanAfter(ctx context.Context, store Store, prefix, after string, limit int) ([]Entry, error) {
+	if limit <= 0 {
+		return nil, nil
+	}
+	if source, ok := store.(interface {
+		ListAfter(context.Context, string, string, int) ([]Entry, error)
+	}); ok {
+		return source.ListAfter(ctx, prefix, after, limit)
+	}
+	var entries []Entry
+	token := ""
+	for {
+		page, next, err := Scan(ctx, store, prefix, token, limit)
+		if err != nil {
+			return nil, err
+		}
+		for _, entry := range page {
+			if entry.Key > after {
+				entries = append(entries, entry)
+				if len(entries) == limit {
+					return entries, nil
+				}
+			}
+		}
+		if next == "" {
+			return entries, nil
+		}
+		if next == token {
+			return nil, ErrUnavailable
+		}
+		token = next
+	}
+}

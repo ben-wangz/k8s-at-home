@@ -2,14 +2,17 @@ package app
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"registry-hub/internal/diagnostics"
 	"registry-hub/internal/lease"
 	"registry-hub/internal/storage"
+	"strings"
 	"time"
 )
 
 const diagnosticEventWatermarkWorker = "diagnostic_retention_event_watermark"
+const storageProbeOrphanGrace = 2 * time.Minute
 
 func (s *Service) sealExpiredDiagnosticEventDay(ctx context.Context, entry storage.Entry) (bool, error) {
 	date, valid := historyCleanupEventDate(entry.Key)
@@ -65,13 +68,43 @@ func (s *Service) cleanupDiagnosticSourceLease(ctx context.Context, entry storag
 	return nil
 }
 
+func (s *Service) cleanupDiagnosticProbe(ctx context.Context, entry storage.Entry, p *sourceSweepCheckpoint) error {
+	name := strings.TrimPrefix(entry.Key, "system/probes/")
+	if name == entry.Key || len(name) != 32 {
+		incrementSweepCount(p, "skipped", 1)
+		return nil
+	}
+	if _, err := hex.DecodeString(name); err != nil {
+		incrementSweepCount(p, "skipped", 1)
+		return nil
+	}
+	if entry.ModTime == 0 || time.Since(time.Unix(0, entry.ModTime)) < storageProbeOrphanGrace {
+		incrementSweepCount(p, "skipped", 1)
+		return nil
+	}
+	deleted, missing, err := s.deleteHistoryEntryConditional(ctx, entry)
+	if errors.Is(err, storage.ErrConditionFailed) {
+		incrementSweepCount(p, "skipped", 1)
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if deleted {
+		incrementSweepCount(p, "deleted", 1)
+	} else if missing {
+		incrementSweepCount(p, "missing", 1)
+	}
+	return nil
+}
+
 func (s *Service) deleteDiagnosticObservation(ctx context.Context, entry storage.Entry) error {
 	if entry.Version == "" {
 		current, err := s.store.Head(ctx, entry.Key)
 		if err != nil {
 			return err
 		}
-		if entry.ModTime != current.ModTime {
+		if historyCleanupEntryChanged(entry, current) {
 			return storage.ErrConditionFailed
 		}
 		entry = current

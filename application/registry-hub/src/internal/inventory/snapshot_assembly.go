@@ -35,12 +35,7 @@ func (w *Writer) Assemble(ctx context.Context, limit int) (bool, error) {
 		return false, err
 	}
 	key := w.key("assembly.json")
-	if err := Update(ctx, w.r.Store, key, func(state *assemblyState) error {
-		if state.Revision == 0 {
-			*state = assemblyState{Revision: 1, Pages: map[string]int{}, Counts: map[string]int64{}}
-		}
-		return nil
-	}); err != nil {
+	if err := w.initializeAssembly(ctx); err != nil {
 		return false, err
 	}
 	state, _, err := Read[assemblyState](ctx, w.r.Store, key)
@@ -87,6 +82,19 @@ func (w *Writer) Assemble(ctx context.Context, limit int) (bool, error) {
 		return nil
 	})
 	return updated.Phase == 2, err
+}
+
+func (w *Writer) initializeAssembly(ctx context.Context) error {
+	return Update(ctx, w.r.Store, w.key("assembly.json"), func(state *assemblyState) error {
+		if state.Revision != 0 {
+			return nil
+		}
+		if err := w.requireUnpublished(ctx); err != nil {
+			return err
+		}
+		*state = assemblyState{Revision: 1, Pages: map[string]int{}, Counts: map[string]int64{}}
+		return nil
+	})
 }
 
 func (w *Writer) assembleEntry(ctx context.Context, key string, phase int) error {

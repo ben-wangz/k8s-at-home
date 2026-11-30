@@ -48,9 +48,10 @@ func (s *Service) serveEvents(writer http.ResponseWriter, request *http.Request,
 			}
 		}
 	}
-	if cursor.Phase < 0 || cursor.Phase > 2 || cursor.BatchOffset < 0 || cursor.BatchOffset >= diagnostics.BatchMaxEvents ||
+	if cursor.Phase < 0 || cursor.Phase > 2 || cursor.BatchMode < 0 || cursor.BatchMode > 1 || cursor.BatchOffset < 0 || cursor.BatchOffset >= diagnostics.BatchMaxEvents ||
 		cursor.BatchKey != "" && !strings.HasPrefix(cursor.BatchKey, diagnostics.BatchPrefix) ||
-		cursor.BatchKey == "" && (cursor.BatchOffset != 0 || cursor.BatchNext != "") {
+		cursor.BatchKey == "" && (cursor.BatchOffset != 0 && cursor.BatchMode == 0 || cursor.BatchNext != "") ||
+		cursor.BatchMode == 1 && (cursor.BatchKey != "" || cursor.BatchDate != "" && len(cursor.BatchDate) != 8 || cursor.BatchID != "" && len(cursor.BatchID) != 64 || (cursor.BatchDate == "") != (cursor.BatchID == "")) {
 		writeInventoryError(writer, inventory.ErrInvalid)
 		return
 	}
@@ -100,12 +101,8 @@ func (s *Service) serveEvents(writer http.ResponseWriter, request *http.Request,
 		}
 		cursor.Phase, cursor.Storage = 1, ""
 		if len(page.Items) >= limit {
-			entries, _, err := storage.Scan(ctx, s.store, diagnostics.BatchPrefix, "", 1)
-			if err != nil {
-				writeInventoryError(writer, err)
-				return
-			}
-			if len(entries) > 0 {
+			hasBatches, err := s.startEventBatchPagination(ctx, &cursor, true, eventBatchQueryDates(since, before, page.HistoryBefore))
+			if hasBatches || err != nil {
 				page.NextToken = s.diagnosticToken(cursor)
 			}
 			writeJSON(writer, http.StatusOK, page)
@@ -113,19 +110,56 @@ func (s *Service) serveEvents(writer http.ResponseWriter, request *http.Request,
 		}
 	}
 	if cursor.Phase == 1 {
+		if cursor.BatchMode == 0 && cursor.BatchKey == "" && cursor.Storage == "" {
+			// A cursor at the start of the batch scan can retry format detection.
+			if _, err := s.startEventBatchPagination(ctx, &cursor, false, diagnostics.EventBatchDateRange{}); err != nil {
+				writeInventoryError(writer, err)
+				return
+			}
+		}
 		if err := s.appendDiagnosticBatchPage(ctx, &page, values, since, before, &cursor, limit); err != nil {
 			writeInventoryError(writer, err)
 			return
 		}
 	}
-	if cursor.Phase < 2 && (cursor.BatchKey != "" || cursor.Storage != "") {
+	if cursor.Phase < 2 && (cursor.BatchKey != "" || cursor.Storage != "" || cursor.BatchMode == 1 && cursor.Phase == 1) {
 		page.NextToken = s.diagnosticToken(cursor)
 	}
 	writeJSON(writer, http.StatusOK, page)
 	return
 }
 
+func (s *Service) startEventBatchPagination(ctx context.Context, cursor *diagnosticCursor, checkForBatches bool, dates diagnostics.EventBatchDateRange) (bool, error) {
+	if s.diagnosticsConfig().EventCompactionEnabled {
+		cursor.BatchMode = 1
+	} else {
+		entries, next, err := storage.Scan(ctx, s.store, diagnostics.EventArchivePrefix, "", 1)
+		if err != nil {
+			return false, err
+		}
+		if len(entries) != 0 || next != "" {
+			cursor.BatchMode = 1
+		}
+	}
+	if !checkForBatches {
+		return false, nil
+	}
+	if cursor.BatchMode == 1 {
+		ref, err := diagnostics.NewEventBatchIterator(s.store, "", "", false, dates).Next(ctx)
+		return ref.BatchID != "", err
+	}
+	entries, next, err := storage.Scan(ctx, s.store, diagnostics.BatchPrefix, "", 1)
+	return len(entries) > 0 || next != "", err
+}
+
 func (s *Service) appendDiagnosticBatchPage(ctx context.Context, page *eventPage, values url.Values, since, before time.Time, cursor *diagnosticCursor, limit int) error {
+	if cursor.BatchMode == 1 {
+		return s.appendArchivedDiagnosticBatchPage(ctx, page, values, since, before, cursor, limit)
+	}
+	return s.appendLegacyDiagnosticBatchPage(ctx, page, values, since, before, cursor, limit)
+}
+
+func (s *Service) appendLegacyDiagnosticBatchPage(ctx context.Context, page *eventPage, values url.Values, since, before time.Time, cursor *diagnosticCursor, limit int) error {
 	for len(page.Items) < limit && cursor.Phase == 1 {
 		if cursor.BatchKey == "" {
 			entries, next, err := storage.Scan(ctx, s.store, diagnostics.BatchPrefix, cursor.Storage, 1)
@@ -170,6 +204,80 @@ func (s *Service) appendDiagnosticBatchPage(ctx context.Context, page *eventPage
 		}
 	}
 	return nil
+}
+
+func (s *Service) appendArchivedDiagnosticBatchPage(ctx context.Context, page *eventPage, values url.Values, since, before time.Time, cursor *diagnosticCursor, limit int) error {
+	dates := eventBatchQueryDates(since, before, page.HistoryBefore)
+	it := diagnostics.NewEventBatchIterator(s.store, cursor.BatchDate, cursor.BatchID, cursor.BatchOffset != 0, dates)
+	ref, err := it.Next(ctx)
+	for err == nil && ref.BatchID != "" {
+		batch, readErr := diagnostics.ReadEventBatchReference(ctx, s.store, ref.Date, ref)
+		if errors.Is(readErr, storage.ErrNotFound) || errors.Is(readErr, storage.ErrCorruptObject) {
+			it = diagnostics.NewEventBatchIterator(s.store, ref.Date, ref.BatchID, true, dates)
+			reloaded, err := it.Next(ctx)
+			if err != nil {
+				return err
+			}
+			if reloaded.Date != ref.Date || reloaded.BatchID != ref.BatchID {
+				ref = reloaded
+				continue
+			}
+			batch, readErr = diagnostics.ReadEventBatchReference(ctx, s.store, reloaded.Date, reloaded)
+		}
+		if readErr != nil {
+			return readErr
+		}
+		offset := 0
+		if ref.Date == cursor.BatchDate && ref.BatchID == cursor.BatchID {
+			offset = cursor.BatchOffset
+		}
+		if offset > len(batch.Events) {
+			return storage.ErrCorruptObject
+		}
+		for offset < len(batch.Events) {
+			event := batch.Events[offset]
+			offset++
+			page.Scanned++
+			if diagnosticEventMatches(event, values, since, before, page.HistoryBefore) {
+				page.Items = append(page.Items, event)
+			}
+			if len(page.Items) >= limit {
+				break
+			}
+		}
+		cursor.BatchDate, cursor.BatchID = ref.Date, ref.BatchID
+		if offset < len(batch.Events) {
+			cursor.BatchOffset = offset
+			return nil
+		}
+		cursor.BatchOffset = 0
+		ref, err = it.Next(ctx)
+		if len(page.Items) >= limit {
+			// A lookahead failure belongs to the next page.
+			if err == nil && ref.BatchID == "" {
+				cursor.Phase = 2
+			}
+			return nil
+		}
+	}
+	if err == nil && ref.BatchID == "" {
+		cursor.Phase = 2
+	}
+	return err
+}
+
+func eventBatchQueryDates(since, before, historyBefore time.Time) diagnostics.EventBatchDateRange {
+	var dates diagnostics.EventBatchDateRange
+	if since.Before(historyBefore) {
+		since = historyBefore
+	}
+	if !since.IsZero() {
+		dates.From = since.UTC().Format("20060102")
+	}
+	if !before.IsZero() {
+		dates.Through = before.UTC().Add(-time.Nanosecond).Format("20060102")
+	}
+	return dates
 }
 
 func diagnosticEventMatches(event diagnostics.Event, values url.Values, since, before, historyBefore time.Time) bool {

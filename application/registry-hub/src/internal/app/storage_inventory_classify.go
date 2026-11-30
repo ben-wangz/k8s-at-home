@@ -39,7 +39,7 @@ func storageCategory(domain, key string) string {
 		return "background_receipts"
 	case strings.HasPrefix(key, workqueue.Prefix):
 		return "background_checkpoints"
-	case strings.HasPrefix(key, diagnostics.Prefix+"events/"), strings.HasPrefix(key, "diagnostics/v2/event-batches/"):
+	case strings.HasPrefix(key, diagnostics.Prefix+"events/"), strings.HasPrefix(key, diagnostics.BatchPrefix), strings.HasPrefix(key, diagnostics.EventArchivePrefix):
 		return "diagnostic_events"
 	case strings.HasPrefix(key, terminalWorkHistoryPrefix), strings.HasPrefix(key, terminalWorkHistoryOrderPrefix):
 		return "terminal_work_history"

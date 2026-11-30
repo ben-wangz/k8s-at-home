@@ -13,6 +13,9 @@ func historyCleanupEntryChanged(listed, current storage.Entry) bool {
 	if listed.Version != "" && current.Version != "" {
 		return listed.Version != current.Version
 	}
+	if listed.MetadataFingerprint != "" && current.MetadataFingerprint != "" {
+		return listed.MetadataFingerprint != current.MetadataFingerprint
+	}
 	return listed.ModTime != current.ModTime || listed.Size != current.Size
 }
 

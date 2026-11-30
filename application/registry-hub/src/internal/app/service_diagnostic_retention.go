@@ -5,22 +5,28 @@ import (
 	"errors"
 	"registry-hub/internal/diagnostics"
 	"registry-hub/internal/inventory"
+	"registry-hub/internal/lease"
 	"registry-hub/internal/storage"
 	"strings"
 	"sync"
 	"time"
 )
 
+const diagnosticEventArchiveRetentionWorker = "diagnostic_retention_event_archives"
+
 func (s *Service) runDiagnosticRetention(ctx context.Context) {
 	workers := []struct{ kind, prefix string }{
 		{"diagnostic_retention_events", diagnostics.Prefix + "events/"},
 		{"diagnostic_retention_event_batches", diagnostics.BatchPrefix},
+		{diagnosticEventArchiveRetentionWorker, diagnostics.EventArchivePrefix},
 		{diagnosticEventWatermarkWorker, diagnostics.EventHistorySealPrefix},
 		{"diagnostic_retention_event_budgets", diagnostics.Prefix + "event-budgets/"},
 		{"diagnostic_retention_collected", diagnostics.Prefix + "collected/"},
 		{diagnosticReceiptArchiveRetentionWorker, diagnosticReceiptArchivePrefix},
 		{"diagnostic_retention_source_leases", "leases/diagnostics/event-outbox/"},
 		{"diagnostic_retention_event_day_leases", "leases/diagnostics/event-history-day/"},
+		{"diagnostic_retention_event_batch_writer_leases", "leases/diagnostics/event-batch-writer/"},
+		{"diagnostic_retention_storage_probes", "system/probes/"},
 		{"diagnostic_retention_notification_work", diagnostics.Prefix + "notification-work/"},
 		{terminalWorkHistoryRetentionWorker, terminalWorkHistoryPrefix},
 		{"diagnostic_retention_work_history_index", terminalWorkHistoryOrderPrefix},
@@ -88,6 +94,16 @@ func (s *Service) cleanupDiagnosticRetentionEntry(ctx context.Context, entry sto
 		return nil
 	case strings.HasPrefix(entry.Key, "leases/diagnostics/event-outbox/"), strings.HasPrefix(entry.Key, "leases/diagnostics/event-history-day/"):
 		return s.cleanupDiagnosticSourceLease(ctx, entry, p)
+	case strings.HasPrefix(entry.Key, "leases/diagnostics/event-batch-writer/"):
+		if !validDiagnosticEventBatchWriterLeaseKey(entry.Key) {
+			incrementSweepCount(p, "skipped", 1)
+			return nil
+		}
+		return s.cleanupDiagnosticSourceLease(ctx, entry, p)
+	case strings.HasPrefix(entry.Key, diagnostics.EventArchivePrefix):
+		return s.cleanupDiagnosticEventArchive(ctx, entry, p)
+	case strings.HasPrefix(entry.Key, "system/probes/"):
+		return s.cleanupDiagnosticProbe(ctx, entry, p)
 	case strings.HasPrefix(entry.Key, diagnostics.Prefix+"events/"):
 		age = s.diagnosticsConfig().EventRetention
 		sealed, err := s.sealExpiredDiagnosticEventDay(ctx, entry)
@@ -171,15 +187,7 @@ func (s *Service) cleanupDiagnosticRetentionEntry(ctx context.Context, entry sto
 		incrementSweepCount(p, "deleted", 1)
 		return nil
 	case strings.HasPrefix(entry.Key, diagnostics.BatchPrefix):
-		age = s.diagnosticsConfig().EventRetention
-		sealed, err := s.sealExpiredDiagnosticEventDay(ctx, entry)
-		if err != nil {
-			return err
-		}
-		if !sealed {
-			incrementSweepCount(p, "skipped", 1)
-			return nil
-		}
+		return s.cleanupDiagnosticEventBatch(ctx, entry, p, time.Now().UTC())
 	case strings.HasPrefix(entry.Key, diagnostics.Prefix+"event-budgets/"):
 		age = s.diagnosticsConfig().EventBudgetRetention
 	case strings.HasPrefix(entry.Key, diagnostics.Prefix+"collected/"):
@@ -206,5 +214,101 @@ func (s *Service) cleanupDiagnosticRetentionEntry(ctx context.Context, entry sto
 		return err
 	}
 	incrementSweepCount(p, "deleted", 1)
+	return nil
+}
+
+func (s *Service) cleanupDiagnosticEventBatch(ctx context.Context, entry storage.Entry, p *sourceSweepCheckpoint, now time.Time) error {
+	date, ok := historyCleanupEventDate(entry.Key)
+	if !ok {
+		return storage.ErrCorruptObject
+	}
+	const singleBatchRequests = 14
+	if !historyCleanupRequestsAvailable(ctx, singleBatchRequests) {
+		return errHistoryCleanupRequestBudget
+	}
+	handled, deleted, err := diagnostics.ReclaimArchivedEventBatchEntry(ctx, s.store, date, entry, now)
+	if err != nil {
+		return diagnosticArchiveSweepError(err)
+	}
+	if handled {
+		if deleted {
+			incrementSweepCount(p, "deleted", 1)
+		} else {
+			incrementSweepCount(p, "skipped", 1)
+		}
+		return nil
+	}
+	cfg := s.diagnosticsConfig()
+	sealed, err := s.sealExpiredDiagnosticEventDay(ctx, entry)
+	if err != nil {
+		return err
+	}
+	if !sealed && cfg.EventCompactionEnabled {
+		entries := []storage.Entry{entry}
+		if offset := p.Cursor.Offset; offset >= 0 && offset < len(p.Cursor.Entries) && p.Cursor.Entries[offset].Key == entry.Key {
+			entries = p.Cursor.Entries[offset:]
+		}
+		// Allow three source reads and, for a separate archive, two lease checks, a write, and readback.
+		const requestsPerBatch = 7
+		if !historyCleanupRequestsAvailable(ctx, singleBatchRequests+requestsPerBatch*min(len(entries), diagnostics.EventArchiveBatchesPerCommit)) {
+			return errHistoryCleanupRequestBudget
+		}
+		count, err := diagnostics.CompactEventBatchPage(ctx, withHistoryCleanupCheckpointBudget(ctx), s.store, date, entries, int(cfg.EventArchiveMaxBytes), cfg.EventRetention, now)
+		if err != nil {
+			return diagnosticArchiveSweepError(err)
+		}
+		if count > 0 {
+			incrementSweepCount(p, "compacted_batches", int64(count))
+			return nil
+		}
+	}
+	if !sealed || entry.ModTime == 0 || now.Sub(time.Unix(0, entry.ModTime)) < cfg.EventRetention {
+		incrementSweepCount(p, "skipped", 1)
+		return nil
+	}
+	if err := s.deleteDiagnosticObservation(ctx, entry); err != nil {
+		return err
+	}
+	incrementSweepCount(p, "deleted", 1)
+	return nil
+}
+
+func diagnosticArchiveSweepError(err error) error {
+	if !errors.Is(err, errHistoryCleanupRequestBudget) && (errors.Is(err, lease.ErrHeld) || errors.Is(err, storage.ErrConditionFailed)) {
+		return nil
+	}
+	return err
+}
+
+func (s *Service) cleanupDiagnosticEventArchive(ctx context.Context, entry storage.Entry, p *sourceSweepCheckpoint) error {
+	if !historyCleanupRequestsAvailable(ctx, 20) {
+		return errHistoryCleanupRequestBudget
+	}
+	date, isManifest := diagnostics.EventArchiveDateManifestKey(entry.Key)
+	if isManifest {
+		expired, err := diagnostics.ExpireEventArchiveDate(ctx, s.store, date, s.diagnosticsConfig().EventRetention, time.Now().UTC())
+		if err != nil {
+			return diagnosticArchiveSweepError(err)
+		}
+		if expired {
+			incrementSweepCount(p, "deleted", 1)
+		} else {
+			incrementSweepCount(p, "skipped", 1)
+		}
+		return nil
+	}
+	if _, valid := diagnostics.EventArchiveDate(entry.Key); !valid {
+		incrementSweepCount(p, "skipped", 1)
+		return nil
+	}
+	deleted, err := diagnostics.ReclaimOrphanEventArchive(ctx, s.store, entry, time.Now().UTC())
+	if err != nil {
+		return diagnosticArchiveSweepError(err)
+	}
+	if deleted {
+		incrementSweepCount(p, "deleted", 1)
+	} else {
+		incrementSweepCount(p, "skipped", 1)
+	}
 	return nil
 }

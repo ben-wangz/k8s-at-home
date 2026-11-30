@@ -47,6 +47,7 @@ type historyCleanupProgress struct {
 	SegmentPrimarySettled  bool                               `json:"segmentPrimarySettled,omitempty"`
 	SegmentIndexStarted    bool                               `json:"segmentIndexStarted,omitempty"`
 	EventSealedDate        string                             `json:"eventSealedDate,omitempty"`
+	CutoffArchive          *historyCleanupCandidateRef        `json:"cutoffArchive,omitempty"`
 	Counts                 map[string]historyCleanupCounts    `json:"counts"`
 }
 
@@ -67,6 +68,7 @@ type historyCleanupOperation struct {
 	EventSealedThrough     time.Time                          `json:"eventSealedThrough,omitzero"`
 	EventSealTo            time.Time                          `json:"eventSealTo,omitzero"`
 	EventWatermark         diagnostics.EventWatermarkProgress `json:"eventWatermark,omitzero"`
+	CutoffProgress         *historyCleanupProgress            `json:"cutoffProgress,omitempty"`
 	PolicyVersion          string                             `json:"policyVersion"`
 	Status                 string                             `json:"status"`
 	Counts                 map[string]historyCleanupCounts    `json:"counts"`
@@ -137,7 +139,9 @@ type historyCleanupReceiptBackfill struct {
 
 type historyCleanupCandidate struct {
 	Eligible bool
+	Ignore   bool
 	Reason   string
+	Archive  *historyCleanupCandidateRef
 }
 
 type historyCleanupEntryProgress struct {

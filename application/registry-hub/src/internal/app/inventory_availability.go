@@ -18,6 +18,13 @@ type inventoryAvailability struct {
 	previousID  string
 }
 
+func (a *inventoryAvailability) pendingID() string {
+	if a.pending != nil {
+		return a.pending.SnapshotID
+	}
+	return ""
+}
+
 func (s *Service) checkInventoryAvailability(ctx context.Context, leader lease.Lease, state *inventoryCheckpoint, availability *inventoryAvailability) error {
 	if time.Now().Before(availability.nextCheckAt) {
 		return nil

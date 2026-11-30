@@ -29,12 +29,7 @@ func (w *Writer) AssembleStep(ctx context.Context, limit int) (bool, error) {
 	key := w.key("assembly.json")
 	state, version, err := Read[assemblyState](ctx, w.r.Store, key)
 	if errors.Is(err, storage.ErrNotFound) {
-		if err = Update(ctx, w.r.Store, key, func(current *assemblyState) error {
-			if current.Revision == 0 {
-				*current = assemblyState{Revision: 1, Pages: map[string]int{}, Counts: map[string]int64{}}
-			}
-			return nil
-		}); err != nil {
+		if err = w.initializeAssembly(ctx); err != nil {
 			return false, err
 		}
 		state, version, err = Read[assemblyState](ctx, w.r.Store, key)

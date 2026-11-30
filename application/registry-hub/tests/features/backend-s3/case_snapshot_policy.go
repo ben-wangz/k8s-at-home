@@ -20,7 +20,7 @@ func mutableBackendObject(key string) bool {
 	switch relative {
 	case "system/gc/state.json", "system/recovery/protection.json", "downloads/v1/quota.json", "inventory/v1/checkpoint.json", "inventory/v1/current.json", "inventory/v1/retention.json", "inventory/v1/work-retention.json",
 		"background/v1/quota-signal.json", "diagnostics/v1/storage/checkpoint.json", "diagnostics/v1/storage/current.json", "diagnostics/v1/coverage.json", "inventory/v1/fragment-retention.json",
-		"tasks/dispatch/v1/repair.json":
+		"tasks/dispatch/v1/repair.json", "diagnostics/v2/event-batch-budget.json", "diagnostics/v1/event-history-watermark.json":
 		return true
 	}
 	for _, prefix := range []string{
@@ -28,7 +28,7 @@ func mutableBackendObject(key string) bool {
 		"solidification/blobs/intents/",
 		"system/solidification/sessions/",
 		"background/v1/statistics-checkpoints/", "background/v1/statistics/", "background/v1/maintenance-checkpoints/",
-		"background/v1/queue-checkpoints/", "background/v1/source-checkpoints/", "background/v1/status/", "background/v1/scans/",
+		"background/v1/queue-checkpoints/", "background/v1/source-checkpoints/", "background/v1/status/", "background/v1/scans/", "background/v1/quota-wake-dispatch/",
 		"diagnostics/v1/archive-projections/", "diagnostics/v1/event-budgets/", "diagnostics/v1/workers/", "diagnostics/v1/collected/",
 		"inventory/v1/contents/", "inventory/v1/bindings/", "inventory/v1/cache/", "inventory/v1/proofs/",
 		"inventory/v1/lifecycle/", "inventory/v1/work/", "inventory/v1/content-work/", "inventory/v1/latest-work/", "inventory/v1/projection-revisions/",

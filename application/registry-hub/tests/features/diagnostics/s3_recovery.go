@@ -127,6 +127,9 @@ func verifySeededStorageRecoveryS3(ctx context.Context, environment testkit.Case
 		if fresh.SnapshotID != replacement.Snapshot.SnapshotID {
 			return nil, fmt.Errorf("published replacement snapshot %q differs from checkpoint build %q", fresh.SnapshotID, replacement.Snapshot.SnapshotID)
 		}
+		if err := verifyRetainedStorageSummary(ctx, environment, previous); err != nil {
+			return nil, err
+		}
 		objects, err := verifyObjects(ctx, environment, fresh)
 		if err != nil {
 			return nil, err
@@ -156,6 +159,7 @@ func verifySeededStorageRecoveryS3(ctx context.Context, environment testkit.Case
 			return nil, err
 		}
 	}
+	restartedAt := time.Now().UTC()
 	if err := scaleDiagnosticsBackend(ctx, environment, 1); err != nil {
 		return nil, err
 	}
@@ -164,20 +168,18 @@ func verifySeededStorageRecoveryS3(ctx context.Context, environment testkit.Case
 	if err != nil || currentID != latest.SnapshotID {
 		return nil, fmt.Errorf("seed recovery published pointer %q differs from latest replacement %q: %v", currentID, latest.SnapshotID, err)
 	}
-	for _, retained := range retainedReports[:len(retainedReports)-1] {
-		if err := verifyRetainedStorageSummary(ctx, environment, retained); err != nil {
-			return nil, err
-		}
+	previous := retainedReports[len(retainedReports)-2]
+	if err := verifyRetainedStorageSummary(ctx, environment, previous); err != nil {
+		return nil, err
+	}
+	if _, err := waitForReceiptCleanupAfterRestart(ctx, client, bucket, restartedAt); err != nil {
+		return nil, err
 	}
 	dueRetryMeasurement, err := measureReceiptCleanupDueRetry(ctx, client, bucket, environment.RunID)
 	if err != nil {
 		return nil, err
 	}
-	retainedIDs := make([]string, 0, len(retainedReports)-1)
-	for _, retained := range retainedReports[:len(retainedReports)-1] {
-		retainedIDs = append(retainedIDs, retained.SnapshotID)
-	}
-	results["retainedPublishedSnapshots"] = retainedIDs
+	results["retainedPublishedSnapshots"] = []string{previous.SnapshotID}
 	results["latestPublishedSnapshotID"] = currentID
 	results["storageInventoryMaintenanceScans"] = maintenanceScans
 	results["receiptCleanupDueRetry"] = dueRetryMeasurement

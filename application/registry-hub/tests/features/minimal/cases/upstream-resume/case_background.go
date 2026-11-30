@@ -103,10 +103,29 @@ func waitForBackgroundTask(ctx context.Context, environment testkit.CaseContext,
 			return nil, ctx.Err()
 		case <-deadline.C:
 			encoded, _ := json.Marshal(lastTask)
-			return nil, fmt.Errorf("background resumable task did not reach %s: %s", expectedStatus, encoded)
+			return nil, fmt.Errorf("background resumable task did not reach %s: %s; evidence: %s", expectedStatus, encoded, backgroundTaskEvidence(ctx, environment, lastTask))
 		case <-time.After(time.Second):
 		}
 	}
+}
+
+func backgroundTaskEvidence(ctx context.Context, environment testkit.CaseContext, task map[string]any) string {
+	bounded, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	var evidence string
+	if id := testkit.String(task["id"]); id != "" {
+		response, err := support.AdminRequest(bounded, environment, http.MethodGet, "/api/v1/tasks/"+url.PathEscape(id)+"/dependencies?limit=100", nil, nil)
+		if err != nil {
+			evidence = fmt.Sprintf("dependency read: %v", err)
+		} else {
+			var dependencies map[string]any
+			_, decodeErr := support.DecodeJSON(response, 4<<20, &dependencies)
+			encoded, _ := json.Marshal(dependencies)
+			evidence = fmt.Sprintf("dependencies status=%d error=%v body=%s", response.StatusCode, decodeErr, encoded)
+		}
+	}
+	logs, err := testkit.Command(bounded, "kubectl", "-n", environment.Namespace, "logs", "deployment/"+environment.Fullname, "-c", "backend", "--tail=80")
+	return fmt.Sprintf("%s; backend log error=%v logs=%s", evidence, err, logs.Stdout)
 }
 
 func backgroundTask(items []any) map[string]any {

@@ -33,6 +33,17 @@ func (s *observedStore) ListMetadata(ctx context.Context, prefix, token string, 
 	return entries, next, err
 }
 
+func (s *observedStore) ListAfter(ctx context.Context, prefix, after string, limit int) ([]storage.Entry, error) {
+	if err := consumeHistoryCleanupStorageRequest(ctx); err != nil {
+		return nil, err
+	}
+	started := time.Now()
+	callCtx := attributedStorageContext(ctx, "list", prefix)
+	entries, err := storage.ScanAfter(callCtx, s.Store, prefix, after, limit)
+	s.record(callCtx, "list", err, started)
+	return entries, err
+}
+
 func inventorySourceKey(key string) bool {
 	return strings.HasPrefix(key, "cache/objects/") || strings.HasPrefix(key, "tasks/state/") || strings.HasPrefix(key, "solidification/") || strings.HasPrefix(key, "generations/") || strings.HasPrefix(key, "system/gc/")
 }

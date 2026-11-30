@@ -20,6 +20,53 @@ func TestDiagnosticBatchBackoffDefersSameDateAndLetsOtherDatesFlush(t *testing.T
 	}
 }
 
+func TestDiagnosticBatchWriteSucceedsWhenReleasedLeaseCleanupFails(t *testing.T) {
+	ctx := context.Background()
+	f := newStagedAcceptanceFixture(t, 1<<20)
+	s := f.service
+	at := time.Now().UTC()
+	date := at.Format("20060102")
+	key := "leases/" + diagnosticPartitionLeaseKey(date)
+	fault := &diagnosticBatchLeaseDeleteFault{Store: s.store, key: key}
+	s.store = fault
+	for _, id := range []string{"first", "second"} {
+		err := s.withDiagnosticPendingPartition(ctx, date, false, func(guarded context.Context) error {
+			batch, err := (diagnostics.BatchLog{Store: s.store, Policy: s.diagnosticBatchPolicy(),
+				Retention: s.diagnosticsConfig().EventRetention}).Append(guarded, []diagnostics.Event{{ID: id, OccurredAt: at}}, false)
+			if err == nil {
+				_, err = s.store.Head(guarded, diagnostics.EventBatchKey(batch.Date, batch.ID))
+			}
+			return err
+		})
+		if err != nil || !s.diagnosticBatchBackoff.dueAt(date).IsZero() {
+			t.Fatalf("same-date write %q = %v, backoff=%s", id, err, s.diagnosticBatchBackoff.dueAt(date))
+		}
+	}
+	if count := inventoryEventCount(t, s, "diagnostic_event_batch_writer_lease_cleanup_failed"); count != 2 {
+		t.Fatalf("recorded lease cleanup failures = %g", count)
+	}
+	fault.key = ""
+	checkpoint := &sourceSweepCheckpoint{}
+	if err := s.cleanupDiagnosticRetentionEntry(ctx, storage.Entry{Key: key}, checkpoint); err != nil || checkpoint.Status.Counts["deleted"] != 1 {
+		t.Fatalf("sweep did not reclaim the released lease: %+v, %v", checkpoint.Status.Counts, err)
+	}
+	if _, err := s.store.Head(ctx, key); !errors.Is(err, storage.ErrNotFound) {
+		t.Fatalf("released lease still exists: %v", err)
+	}
+}
+
+type diagnosticBatchLeaseDeleteFault struct {
+	storage.Store
+	key string
+}
+
+func (s *diagnosticBatchLeaseDeleteFault) DeleteIfMatch(ctx context.Context, key, version string) error {
+	if key == s.key {
+		return storage.ErrUnavailable
+	}
+	return s.Store.DeleteIfMatch(ctx, key, version)
+}
+
 func testDiagnosticBatchBackoff(t *testing.T, fault string) {
 	t.Helper()
 	ctx := context.Background()

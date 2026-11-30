@@ -126,6 +126,18 @@ func TestInventoryPlaceholderRetryIsIndependentAndIdempotent(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				for range 20 {
+					done, err := f.service.cleanupInventorySnapshots(ctx, "", availability.pendingID())
+					if err != nil {
+						t.Fatal(err)
+					}
+					if done {
+						break
+					}
+				}
+				if _, err := fault.Head(ctx, inventory.Prefix+"snapshots/"+id+"/assembly.json"); err != nil {
+					t.Fatalf("maintenance reclaimed pending placeholder assembly: %v", err)
+				}
 				if err := f.service.checkInventoryAvailability(ctx, leader, &state, &availability); err != nil || availability.pending.SnapshotID != id {
 					t.Fatal("backoff failed to preserve the pending publication")
 				}

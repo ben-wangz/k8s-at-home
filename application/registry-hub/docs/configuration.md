@@ -67,6 +67,8 @@ History migration uses three opt-in backend variables. Keep `REGISTRY_HUB_HISTOR
 
 Retention clocks, diagnostic flush intervals, and event batch budgets are available under `backend.diagnostics` and as backend environment variables. Retention duration values in `GET /api/v1/history/retention` are returned in `durationsSeconds`.
 
+Keep `eventCompactionEnabled` disabled while upgrading backend replicas. On a fresh rollout without archives, requests continue to receive the original event cursor format. Once every replica supports archive reads, enable compaction to publish new archives. Disabling it later pauses new compaction while preserving reads of existing archives. Keep an archive-capable backend for rollback after physical source batches have been reclaimed.
+
 | Helm value | Environment variable | Default |
 | --- | --- | ---: |
 | `ordinaryEventFlushSeconds` | `REGISTRY_HUB_DIAGNOSTIC_EVENT_FLUSH_SECONDS` | 60 seconds |
@@ -79,6 +81,8 @@ Retention clocks, diagnostic flush intervals, and event batch budgets are availa
 | `eventBatchDailyCriticalReserveCount` | `REGISTRY_HUB_DIAGNOSTIC_EVENT_BATCH_DAILY_CRITICAL_RESERVE_COUNT` | 32 batches |
 | `eventBatchGlobalCriticalReserveBytes` | `REGISTRY_HUB_DIAGNOSTIC_EVENT_BATCH_GLOBAL_CRITICAL_RESERVE_BYTES` | 8 MiB |
 | `eventBatchGlobalCriticalReserveCount` | `REGISTRY_HUB_DIAGNOSTIC_EVENT_BATCH_GLOBAL_CRITICAL_RESERVE_COUNT` | 256 batches |
+| `eventArchiveMaxBytes` | `REGISTRY_HUB_DIAGNOSTIC_EVENT_ARCHIVE_MAX_BYTES` | 256 KiB; maximum 32 MiB |
+| `eventCompactionEnabled` | `REGISTRY_HUB_DIAGNOSTIC_EVENT_COMPACTION_ENABLED` | `false` |
 | `eventRetentionSeconds` | `REGISTRY_HUB_DIAGNOSTIC_EVENT_RETENTION_SECONDS` | 7 days |
 | `eventBudgetRetentionSeconds` | `REGISTRY_HUB_DIAGNOSTIC_EVENT_BUDGET_RETENTION_SECONDS` | 8 days |
 | `collectionRetentionSeconds` | `REGISTRY_HUB_DIAGNOSTIC_COLLECTION_RETENTION_SECONDS` | 30 days |

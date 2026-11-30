@@ -82,6 +82,10 @@ func (s *Service) runSourceSweepStateLeader(ctx context.Context, holder lease.Le
 				}
 			}
 		}
+		if !p.Status.NextRetryAt.IsZero() && !p.Status.NextRetryAt.After(time.Now()) &&
+			(retryAt.IsZero() || p.Status.NextRetryAt.Before(retryAt)) {
+			retryAt = p.Status.NextRetryAt
+		}
 		if kind == "quota_waiters" && time.Since(signalCheck) >= 5*time.Second {
 			checkCtx, checkCancel := context.WithTimeout(ctx, 2*time.Second)
 			err = s.refreshQuotaSignal(checkCtx, &p)

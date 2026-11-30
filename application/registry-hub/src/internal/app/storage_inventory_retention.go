@@ -62,16 +62,33 @@ func (s *Service) storageSnapshotExpiry(ctx context.Context, snapshot storageSna
 	}
 }
 
+func (s *Service) cleanupPublishedStorageUsage(ctx context.Context, published storageSnapshot) error {
+	prefix := storageInventoryPrefix + "snapshots/" + published.SnapshotID + "/"
+	snapshot, _, err := inventory.Read[storageSnapshot](ctx, s.store, prefix+"manifest.json")
+	if err != nil {
+		return err
+	}
+	if snapshot.SnapshotID != published.SnapshotID || !snapshot.CompletedAt.Equal(published.CompletedAt) ||
+		snapshot.ExpiresAt.IsZero() || snapshot.UsageVersion != published.UsageVersion ||
+		snapshot.UsageRun != published.UsageRun || snapshot.UsagePages != published.UsagePages {
+		return storage.ErrCorruptObject
+	}
+	return s.cleanupSnapshotInputPage(ctx, prefix+"usage/", func(key string) bool {
+		return disposablePublishedUsageKey(key, prefix, snapshot.UsageRun)
+	})
+}
+
 func (s *Service) cleanupStorageObservation(ctx context.Context, entry storage.Entry) error {
 	parts := strings.Split(strings.TrimPrefix(entry.Key, storageInventoryPrefix+"snapshots/"), "/")
 	if len(parts) < 2 || !inventory.ValidID(parts[0]) {
 		return nil
 	}
 	id := parts[0]
-	if active, err := s.storageCollectionProtected(ctx, id); err != nil || active {
+	active, err := s.storageCollectionActive(ctx, id)
+	if err != nil || active {
 		return err
 	}
-	_, _, err := inventory.Read[storageRetention](ctx, s.store, storageRetentionPrefix+id+".json")
+	_, _, err = inventory.Read[storageRetention](ctx, s.store, storageRetentionPrefix+id+".json")
 	if err == nil {
 		return s.advanceStorageRetention(ctx, id)
 	}
@@ -81,6 +98,10 @@ func (s *Service) cleanupStorageObservation(ctx context.Context, entry storage.E
 	prefix := storageInventoryPrefix + "snapshots/" + id + "/"
 	snapshot, version, err := inventory.Read[storageSnapshot](ctx, s.store, prefix+"manifest.json")
 	if errors.Is(err, storage.ErrNotFound) {
+		protected, protectErr := s.storageCollectionProtected(ctx, id)
+		if protectErr != nil || protected {
+			return protectErr
+		}
 		if entry.ModTime == 0 || time.Since(time.Unix(0, entry.ModTime)) < 24*time.Hour {
 			return nil
 		}
@@ -97,8 +118,7 @@ func (s *Service) cleanupStorageObservation(ctx context.Context, entry storage.E
 		return err
 	}
 	if expiresAt.After(time.Now()) {
-		// Published reports only query the final usage run; intermediate runs are disposable.
-		if snapshot.UsageVersion > 0 && strings.HasPrefix(entry.Key, prefix+"usage/") && !strings.HasPrefix(entry.Key, usageRunPrefix(id, snapshot.UsageRun)) {
+		if snapshot.UsageVersion > 0 && disposablePublishedUsageKey(entry.Key, prefix, snapshot.UsageRun) {
 			return s.deleteStorageRetentionEntry(ctx, entry)
 		}
 		return nil
@@ -113,6 +133,16 @@ func (s *Service) cleanupStorageObservation(ctx context.Context, entry storage.E
 		return err
 	}
 	return s.advanceStorageRetention(ctx, id)
+}
+
+func disposablePublishedUsageKey(key, snapshotPrefix string, finalRun storageUsageRun) bool {
+	usagePrefix := snapshotPrefix + "usage/"
+	if !strings.HasPrefix(key, usagePrefix) {
+		return false
+	}
+	id := strings.TrimSuffix(strings.TrimPrefix(snapshotPrefix, storageInventoryPrefix+"snapshots/"), "/")
+	finalPrefix := usageRunPrefix(id, finalRun)
+	return !strings.HasPrefix(key, finalPrefix) || strings.HasSuffix(key, "/manifest.json")
 }
 
 func (s *Service) advanceStorageRetention(ctx context.Context, id string) error {
