@@ -43,7 +43,7 @@ tolerations: []
 
 image:
   repository: ghcr.io/wei-shaw/sub2api
-  tag: 0.2.23
+  tag: 0.2.26
   pullPolicy: IfNotPresent
 
 resourcesPreset: medium
