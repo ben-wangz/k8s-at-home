@@ -150,8 +150,12 @@ func (c *Cache) PutChecked(ctx context.Context, authority, repository, digest, m
 }
 
 func (c *Cache) lockIdentity(identity string) func() {
-	hash := sha256.Sum256([]byte(identity))
-	lock := &c.identityLocks[hash[0]]
+	lock := c.identityLock(identity)
 	lock.Lock()
 	return lock.Unlock
+}
+
+func (c *Cache) identityLock(identity string) *sync.Mutex {
+	hash := sha256.Sum256([]byte(identity))
+	return &c.identityLocks[hash[0]]
 }

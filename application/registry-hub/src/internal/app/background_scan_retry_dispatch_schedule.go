@@ -29,18 +29,19 @@ func (s *Service) dispatchScheduledSourceRetry(ctx context.Context, holder lease
 		return lease.NewManager(s.store).Validate(check, holder)
 	})
 	processed, err := s.dispatchDueSourceSweepRetry(guarded, holder, kind, p, step)
+	completedAt := time.Now()
 	if err != nil {
 		s.backgroundEvent(kind, "retry_dispatch_failed", err)
 	}
 	if err != nil || !processed {
-		state.after = state.last.Add(state.backoff)
+		state.after = completedAt.Add(state.backoff)
 		state.backoff = min(state.backoff*2, 30*time.Second)
 	} else {
-		state.after = state.last.Add(time.Second)
+		state.after = completedAt.Add(time.Second)
 		state.backoff = time.Second
 	}
 	if processed {
-		statusCtx, cancel := s.backgroundCheckpoint(ctx, kind)
+		statusCtx, cancel := s.sourceSweepCheckpointContext(ctx, bounded, kind)
 		p.Status.CheckpointAt = time.Now().UTC()
 		checkpointErr := s.saveSourceSweep(statusCtx, holder, kind, *p)
 		cancel()

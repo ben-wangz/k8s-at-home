@@ -95,7 +95,10 @@ func (s *Service) cacheVerificationStep(ctx context.Context, job *workqueue.Job)
 }
 
 func (s *Service) beginQueueUnit(ctx context.Context, kind string) (context.Context, func(), bool) {
-	if kind != "cache_verification" && kind != "download_cleanup" && kind != "distribution_verification" {
+	if kind == "download_cleanup" {
+		return s.beginDownloadCleanupQueueUnit(ctx)
+	}
+	if kind != "cache_verification" && kind != "distribution_verification" {
 		return s.beginBackgroundUnit(ctx, kind, 15*time.Second)
 	}
 	return s.beginCachePayloadUnit(ctx, kind)
@@ -103,7 +106,7 @@ func (s *Service) beginQueueUnit(ctx context.Context, kind string) (context.Cont
 
 func (s *Service) beginSourceSweepUnit(ctx context.Context, kind string) (context.Context, func(), bool) {
 	if kind == "cache_cleanup" {
-		return s.beginCachePayloadUnit(ctx, kind)
+		return s.beginScheduledCacheCleanup(ctx)
 	}
 	if retentionCleanupKind(kind) {
 		unit, release, admitted := s.beginBackgroundUnit(ctx, kind, historyCleanupRangeBudget)
@@ -113,6 +116,12 @@ func (s *Service) beginSourceSweepUnit(ctx context.Context, kind string) (contex
 		return withHistoryCleanupRequestBudget(unit, historyCleanupStorageRequests), release, true
 	}
 	return s.beginBackgroundUnit(ctx, kind, 15*time.Second)
+}
+
+func (s *Service) beginScheduledCacheCleanup(ctx context.Context) (context.Context, func(), bool) {
+	return s.beginAdmittedUnit(ctx, "cache_cleanup", 15*time.Second, func(admission context.Context) (func(), bool) {
+		return s.backgroundKindBudgetWithResource(admission, "cache_cleanup", s.tryCleanupPayload(admission, "cache_cleanup"))
+	})
 }
 
 func (s *Service) beginCachePayloadUnit(ctx context.Context, kind string) (context.Context, func(), bool) {

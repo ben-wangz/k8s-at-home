@@ -78,10 +78,17 @@ func (s *Service) runMaintenanceLeader(ctx context.Context, holder lease.Lease, 
 	if kind == "storage_inventory" {
 		interval = 250 * time.Millisecond
 	}
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
+	var pollTicks <-chan time.Time
+	if !scheduledCleanupKind(kind) {
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		pollTicks = ticker.C
+	}
 	state := maintenanceCheckpoint{Status: backgroundScanStatus{StartedAt: time.Now().UTC(), RunID: requestID()}, Delay: time.Second}
-	initial, initialCancel := context.WithTimeout(ctx, 5*time.Second)
+	initial, initialCancel, admitted := s.beginSweepInitialization(ctx, kind)
+	if !admitted {
+		return
+	}
 	prior, _, readErr := inventory.Read[maintenanceCheckpoint](initial, s.store, maintenanceCheckpointKey(kind))
 	initialCancel()
 	if readErr == nil {
@@ -112,12 +119,15 @@ func (s *Service) runMaintenanceLeader(ctx context.Context, holder lease.Lease, 
 	if kind == "storage_inventory" || len(cursor) > 0 {
 		status.Resumability = "durable_checkpoint"
 	}
+	nextTurn := time.Now().Add(interval)
 	for ctx.Err() == nil {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
+		if state.Next.After(nextTurn) {
+			nextTurn = state.Next
 		}
+		if s.waitForQueueTurn(ctx, kind, nextTurn, pollTicks) == cleanupStopped {
+			return
+		}
+		nextTurn = time.Now().Add(interval)
 		if time.Now().Before(state.Next) {
 			continue
 		}

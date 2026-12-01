@@ -24,7 +24,10 @@ func (s *Service) runBackgroundQueueLeader(ctx context.Context, holder lease.Lea
 	nextRound := time.Time{}
 	idleDelay := time.Duration(0)
 	idleQueue := false
-	initial, initialCancel := context.WithTimeout(ctx, 5*time.Second)
+	initial, initialCancel, admitted := s.beginSweepInitialization(ctx, kind)
+	if !admitted {
+		return
+	}
 	prior, _, readErr := inventory.Read[queueSweepCheckpoint](initial, s.store, queueCheckpointKey(kind))
 	initialCancel()
 	if readErr == nil {
@@ -33,14 +36,18 @@ func (s *Service) runBackgroundQueueLeader(ctx context.Context, holder lease.Lea
 		s.backgroundEvent(kind, "checkpoint_read_failed", readErr)
 		return
 	}
-	ticker := time.NewTicker(200 * time.Millisecond)
-	defer ticker.Stop()
+	var pollTicks <-chan time.Time
+	if !scheduledCleanupKind(kind) {
+		ticker := time.NewTicker(200 * time.Millisecond)
+		defer ticker.Stop()
+		pollTicks = ticker.C
+	}
 	for ctx.Err() == nil {
-		select {
-		case <-ctx.Done():
+		wake := s.waitForQueueTurn(ctx, kind, nextRound, pollTicks)
+		switch wake {
+		case cleanupStopped:
 			return
-		case <-ticker.C:
-		case <-s.backgroundReady[kind]:
+		case cleanupSourceWake:
 			nextRound, idleDelay = time.Time{}, 0
 			idleQueue = false
 		}
@@ -53,12 +60,13 @@ func (s *Service) runBackgroundQueueLeader(ctx context.Context, holder lease.Lea
 			continue
 		}
 		unitCtx = inventory.WithWriteGuard(unitCtx, func(ctx context.Context) error { return lease.NewManager(s.store).Validate(ctx, holder) })
-		pollCtx := context.WithValue(unitCtx, storagePurposeKey{}, "queue_poll")
+		pollUnit, cancelPoll := downloadCleanupSharedContext(unitCtx, "cleanup_poll")
+		pollCtx := context.WithValue(pollUnit, storagePurposeKey{}, "queue_poll")
 		entry, ok, err := cursor.Peek(pollCtx, s.store, workqueue.Prefix+"jobs/"+kind+"/", 32)
 		if err == nil && ok {
 			id := strings.TrimSuffix(entry.Key[strings.LastIndex(entry.Key, "/")+1:], ".json")
 			var job workqueue.Job
-			job, err = q.Read(unitCtx, kind, id)
+			job, err = q.Read(pollUnit, kind, id)
 			if err == nil {
 				if job.State == "running" {
 					job.PreviousLeaseOwner = job.LeaseOwner
@@ -67,12 +75,13 @@ func (s *Service) runBackgroundQueueLeader(ctx context.Context, holder lease.Lea
 				if timing, ok := unitCtx.Value(diagnosticContextKey{}).(backgroundDiagnosticContext); ok {
 					job.RunID, job.AdmissionWaitSeconds, job.ExecutionBudgetSeconds = timing.RunID, timing.Admission, timing.Budget
 				}
-				waiting, waitErr := s.prepareQueueDependency(unitCtx, q, &job)
+				waiting, waitErr := s.prepareQueueDependency(pollUnit, q, &job)
 				if waitErr != nil || waiting {
 					err = waitErr
 				} else if job.State == "done" {
-					err = q.Archive(unitCtx, job)
-				} else if claimed, claimErr := q.ClaimFor(unitCtx, job, queueClaimDuration(unitCtx, kind)); claimErr == nil {
+					err = q.Archive(pollUnit, job)
+				} else if claimed, claimErr := q.ClaimFor(pollUnit, job, queueClaimDuration(unitCtx, kind)); claimErr == nil {
+					cancelPoll()
 					job = claimed
 					if timing, ok := unitCtx.Value(diagnosticContextKey{}).(backgroundDiagnosticContext); ok {
 						timing.WorkID, timing.AttemptID = job.ID, job.AttemptID
@@ -87,6 +96,10 @@ func (s *Service) runBackgroundQueueLeader(ctx context.Context, holder lease.Lea
 					}
 					guarded := inventory.WithWriteGuard(unitCtx, func(ctx context.Context) error { return q.Validate(ctx, claimed) })
 					progress, done, processErr := step(guarded, &job)
+					if !s.resumeDownloadCleanupForCheckpoint(ctx, unitCtx, job.LeaseUntil) {
+						release()
+						return
+					}
 					processErr = s.dependencyResult(processErr)
 					job.ExecutionDurationSeconds = time.Since(started).Seconds()
 					if timing, ok := unitCtx.Value(diagnosticContextKey{}).(backgroundDiagnosticContext); ok {
@@ -138,6 +151,7 @@ func (s *Service) runBackgroundQueueLeader(ctx context.Context, holder lease.Lea
 			// A corrupt entity must not prevent the rest of the queue from progressing.
 			cursor.Advance()
 		}
+		cancelPoll()
 		if err != nil {
 			scanFailed = true
 			s.backgroundEvent(kind, "scan_failed", err)

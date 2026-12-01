@@ -1,7 +1,7 @@
 apiVersion: v2
 name: registry-hub
-version: 0.1.39
-appVersion: "0.2.33"
+version: 0.1.40
+appVersion: "0.2.34"
 description: A local-first OCI Registry proxy with persistent artifact solidification
 type: application
 keywords:

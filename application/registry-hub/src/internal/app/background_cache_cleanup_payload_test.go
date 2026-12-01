@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"registry-hub/internal/lease"
+	"registry-hub/internal/scheduler"
 	"registry-hub/internal/storage"
 	"strings"
 	"testing"
@@ -12,8 +13,7 @@ import (
 func TestCacheCleanupSweepUsesPayloadBudgetAndCapacity(t *testing.T) {
 	f := newStagedAcceptanceFixture(t, 1<<20)
 	s := f.service
-	s.backgroundSlots = make(chan struct{}, 1)
-	s.backgroundSlots <- struct{}{}
+	s.backgroundScheduler = scheduler.New(2, 1, false)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	if _, err := s.store.Put(ctx, "cleanup-fixture/object", strings.NewReader("x"), 1, storage.PutOptions{}); err != nil {
@@ -37,16 +37,17 @@ func TestCacheCleanupSweepUsesPayloadBudgetAndCapacity(t *testing.T) {
 	defer func() { cancel(); <-done }()
 	select {
 	case remaining := <-observed:
-		if remaining < 290*time.Second || len(s.solidificationSlots) != 1 {
+		if remaining < 10*time.Second || remaining > 15*time.Second || len(s.solidificationSlots) != 1 ||
+			s.backgroundScheduler.Status(scheduler.Cleanup).Running != 1 {
 			t.Fatalf("cleanup payload budget=%s active=%d", remaining, len(s.solidificationSlots))
 		}
 		view := workerView{workerStatus: workerStatus{ID: "cache_cleanup"}}
 		s.configureWorkerBudgets(&view)
-		if view.AdmissionPool != "solidification" || view.ExecutionBudgetSeconds != 300 {
+		if view.AdmissionPool != "cleanup" || view.ExecutionBudgetSeconds != 15 {
 			t.Fatalf("cleanup worker budget=%+v", view)
 		}
 	case <-time.After(3 * time.Second):
-		t.Fatal("payload cleanup waited for occupied ordinary metadata capacity")
+		t.Fatal("payload cleanup did not receive a shared scheduler turn")
 	}
 }
 

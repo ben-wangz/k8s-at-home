@@ -25,6 +25,7 @@ type downloadAttemptStore struct {
 	beforeSave   func() error
 	afterSave    func()
 	beforeDelete func(context.Context) error
+	beforeOpen   func(context.Context) error
 	verifiedCtx  context.Context
 }
 
@@ -40,6 +41,11 @@ func (r downloadAttemptReader) Read(p []byte) (int, error) {
 }
 
 func (s *downloadAttemptStore) OpenPayload(ctx context.Context, key string) (storage.Payload, error) {
+	if s.beforeOpen != nil {
+		if err := s.beforeOpen(ctx); err != nil {
+			return storage.Payload{}, err
+		}
+	}
 	s.verifiedCtx = ctx
 	payload, err := s.Store.OpenPayload(ctx, key)
 	if err == nil {

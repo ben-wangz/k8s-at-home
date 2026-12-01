@@ -30,6 +30,8 @@ type workerStatus struct {
 	ExecutionBudgetSeconds   float64                     `json:"executionBudgetSeconds"`
 	DeadlineRemainingSeconds float64                     `json:"deadlineRemainingSeconds"`
 	AdmissionYields          uint64                      `json:"admissionYields"`
+	QueuedAt                 time.Time                   `json:"queuedAt,omitzero"`
+	NextEligibleAt           time.Time                   `json:"nextEligibleAt,omitzero"`
 }
 
 type backgroundParentKey struct{}
@@ -56,25 +58,36 @@ func (s *Service) beginBackgroundUnit(parent context.Context, kind string, budge
 func (s *Service) beginAdmittedUnit(parent context.Context, kind string, budget time.Duration, admit func(context.Context) (func(), bool)) (context.Context, func(), bool) {
 	started := time.Now()
 	runID := requestID()
+	cleanup := scheduledCleanupKind(kind)
 	s.updateWorker(kind, func(state *workerStatus) {
 		state.State, state.RunID = "admission", runID
+		state.QueuedAt = started.UTC()
 		state.ExecutionBudgetSeconds = budget.Seconds()
 	})
-	admission, cancelAdmission := context.WithTimeout(parent, 15*time.Second)
+	admission, cancelAdmission := backgroundAdmissionContext(parent, cleanup, 15*time.Second)
 	release, admitted := admit(admission)
 	cancelAdmission()
 	wait := time.Since(started)
 	if !admitted || parent.Err() != nil {
+		result, stateName := "yield", "budget_yield"
+		if cleanup {
+			result, stateName = "cancelled", "idle"
+		}
 		if s.metrics != nil && s.metrics.backgroundAdmission != nil {
-			s.metrics.backgroundAdmission.WithLabelValues(kind, "yield").Observe(wait.Seconds())
+			s.metrics.backgroundAdmission.WithLabelValues(kind, result).Observe(wait.Seconds())
 		}
 		if admitted {
 			release()
 		}
 		s.updateWorker(kind, func(state *workerStatus) {
-			state.State, state.AdmissionWaitSeconds = "budget_yield", wait.Seconds()
-			state.AdmissionYields++
+			state.State, state.AdmissionWaitSeconds, state.QueuedAt = stateName, wait.Seconds(), time.Time{}
+			if !cleanup {
+				state.AdmissionYields++
+			}
 		})
+		if cleanup {
+			return nil, nil, false
+		}
 		s.backgroundEvent(kind, "admission_yield", nil)
 		seconds := wait.Seconds()
 		s.emitDiagnosticEvent(diagnostics.Event{Component: "background", Operation: kind, WorkKind: kind, RunID: runID, Stage: "admission", Result: "budget_yield", Reason: "admission_budget_exhausted", TimeoutScope: "admission", AdmissionWaitSeconds: &seconds})
@@ -94,7 +107,7 @@ func (s *Service) beginAdmittedUnit(parent context.Context, kind string, budget 
 		s.metrics.backgroundRemaining.WithLabelValues(kind).Observe(max(0, time.Until(deadline).Seconds()))
 	}
 	s.updateWorker(kind, func(state *workerStatus) {
-		state.State, state.LastStartedAt = "execution", executing.UTC()
+		state.State, state.LastStartedAt, state.QueuedAt = "execution", executing.UTC(), time.Time{}
 		state.AdmissionWaitSeconds, state.DeadlineRemainingSeconds = wait.Seconds(), max(0, time.Until(deadline).Seconds())
 	})
 	var once sync.Once
@@ -110,6 +123,13 @@ func (s *Service) beginAdmittedUnit(parent context.Context, kind string, budget 
 	}, true
 }
 
+func backgroundAdmissionContext(parent context.Context, cleanup bool, timeout time.Duration) (context.Context, context.CancelFunc) {
+	if cleanup {
+		return parent, func() {}
+	}
+	return context.WithTimeout(parent, timeout)
+}
+
 func (s *Service) backgroundCheckpoint(parent context.Context, kind string) (context.Context, context.CancelFunc) {
 	s.updateWorker(kind, func(state *workerStatus) { state.State = "checkpoint" })
 	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
@@ -117,4 +137,11 @@ func (s *Service) backgroundCheckpoint(parent context.Context, kind string) (con
 	runID := s.workerStates[kind].RunID
 	s.workerMu.Unlock()
 	return context.WithValue(ctx, diagnosticContextKey{}, backgroundDiagnosticContext{Kind: kind, RunID: runID, Scope: "checkpoint", Budget: 5}), cancel
+}
+
+func (s *Service) sourceSweepCheckpointContext(parent, unit context.Context, kind string) (context.Context, context.CancelFunc) {
+	if budget, ok := unit.Value(historyCleanupRequestBudgetKey{}).(*historyCleanupRequestBudget); ok {
+		parent = withHistoryCleanupCheckpointBudget(context.WithValue(parent, historyCleanupRequestBudgetKey{}, budget))
+	}
+	return s.backgroundCheckpoint(parent, kind)
 }

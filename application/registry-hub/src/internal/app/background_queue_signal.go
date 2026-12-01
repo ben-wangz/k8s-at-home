@@ -1,9 +1,25 @@
 package app
 
 import (
+	"context"
 	"registry-hub/internal/workqueue"
 	"time"
 )
+
+func (s *Service) waitForQueueTurn(ctx context.Context, kind string, next time.Time, poll <-chan time.Time) cleanupWake {
+	wake := s.backgroundReady[kind]
+	if poll == nil {
+		return s.waitForCleanup(ctx, kind, next, wake, nil)
+	}
+	select {
+	case <-ctx.Done():
+		return cleanupStopped
+	case <-poll:
+		return cleanupDue
+	case <-wake:
+		return cleanupSourceWake
+	}
+}
 
 func (s *Service) backgroundQueue() workqueue.Queue {
 	return workqueue.Queue{Store: s.store, OnRunnable: s.signalBackgroundQueue, BuildFinalSummary: buildBackgroundFinalSummary}
@@ -15,7 +31,7 @@ func (s *Service) signalBackgroundQueue(kind string) {
 	default:
 	}
 	if s.backgroundScheduler != nil {
-		s.backgroundScheduler.promote(kind)
+		s.backgroundScheduler.Promote(kind)
 	}
 }
 

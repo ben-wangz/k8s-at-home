@@ -156,6 +156,7 @@ func (s *Service) recoverProtectionQuantum(ctx context.Context) (result error) {
 			}
 			s.cacheProtectionReady.Store(true)
 			s.recoveryStarting.Store(false)
+			s.notifyBackgroundResourceChanged()
 			s.tasks.ResumeAfterRecovery()
 			s.refreshReadiness()
 			return nil

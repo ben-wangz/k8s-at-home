@@ -91,6 +91,7 @@ func (s *Service) setRepairPending(pending bool) {
 	s.solidificationMu.Lock()
 	s.repairPending = pending
 	s.solidificationMu.Unlock()
+	s.notifyBackgroundResourceChanged()
 	if s.metrics != nil {
 		s.metrics.setReferrerRepairPending(pending)
 	}

@@ -2,20 +2,20 @@ package app
 
 import (
 	"context"
+	"registry-hub/internal/scheduler"
 	"time"
 )
 
 func (s *Service) startBackgroundWorkers(ctx context.Context) {
-	s.backgroundSlots = make(chan struct{}, 2)
-	s.backgroundScheduler = &backgroundScheduler{capacity: cap(s.backgroundSlots)}
+	s.backgroundScheduler = scheduler.New(2, 1, true)
+	s.cleanupTimers = newCleanupTimers()
+	s.registerBackgroundSchedulerMetrics()
 	s.backgroundReady = map[string]chan struct{}{}
 	s.backgroundWake = newBackgroundScanWakeChannels()
 	s.backgroundRetryWake = newBackgroundRetryWakeChannels()
 	s.collectorSlots = make(chan struct{}, 1)
 	collectorPace := time.NewTicker(250 * time.Millisecond)
 	s.collectorPace = collectorPace.C
-	pace := time.NewTicker(100 * time.Millisecond)
-	s.backgroundPace = pace.C
 	s.cache.SetProjectionRetention(s.retainUnprojectedManifest)
 	workers := []func(context.Context){s.runInventory, s.watchReadiness, s.refreshMetrics, s.runTaskMetrics, s.runCacheMetrics, s.runIntentMetrics, s.runProtectionMetrics, s.runReferrerRepairs, s.runCacheCleanup, s.runBlobIntentReconciliation, s.runBackgroundReconciliation, s.runHealthProbes}
 	workers = append(workers, s.runDiagnosticHistory)
@@ -24,7 +24,11 @@ func (s *Service) startBackgroundWorkers(ctx context.Context) {
 	workers = append(workers, s.runDiagnosticSourceWakeSink)
 	workers = append(workers, s.runDiagnosticRetention)
 	workers = append(workers, s.runRetryRequestRetention)
-	workers = append(workers, func(ctx context.Context) { <-ctx.Done(); pace.Stop(); collectorPace.Stop() })
+	workers = append(workers, s.cleanupTimers.run)
+	workers = append(workers, func(ctx context.Context) {
+		defer collectorPace.Stop()
+		s.runBackgroundScheduler(ctx)
+	})
 	queues := []struct {
 		kind string
 		step backgroundStep

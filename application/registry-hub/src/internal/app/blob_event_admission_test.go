@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"registry-hub/internal/scheduler"
 	"registry-hub/internal/tasks"
 	"testing"
 	"time"
@@ -11,11 +12,11 @@ func TestCachedBlobEventSurvivesAdmissionTimeout(t *testing.T) {
 	f := newStagedAcceptanceFixture(t, 1<<20)
 	blob := f.cacheObject([]byte("cache-ready admission replay"), "application/octet-stream")
 	identity := tasks.BlobIdentity{Authority: "ghcr.io", Repository: "team/image", Digest: blob.Digest}
-	scheduler := &backgroundScheduler{capacity: 1}
-	f.service.backgroundScheduler = scheduler
+	queue := scheduler.New(1, 1, false)
+	f.service.backgroundScheduler = queue
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
-	release, _ := scheduler.acquire(ctx, "held", false, nil)
+	release, _ := queue.Acquire(ctx, scheduler.Request{Key: "held"})
 	defer release()
 	done := make(chan struct{})
 	go func() {

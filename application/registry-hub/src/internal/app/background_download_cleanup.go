@@ -56,7 +56,8 @@ func (s *Service) cleanupDownloadStep(ctx context.Context, job *workqueue.Job) (
 	if json.Unmarshal(job.Payload, &source) != nil || len(job.Progress) > 0 && json.Unmarshal(job.Progress, &progress) != nil {
 		return progress, false, storage.ErrCorruptObject
 	}
-	leaseCtx, objectLease, release, err := s.acquireBackgroundUnitLease(ctx, "download_cleanup", s.tasks.Leases(), "objects/"+source.Identity, "committed-cleanup-"+requestID(), objectLeaseTTL)
+	turn, scheduled := ctx.Value(downloadCleanupTurnKey{}).(*downloadCleanupTurn)
+	leaseCtx, objectLease, release, err := s.acquireDownloadProofLease(ctx, source.Identity)
 	if errors.Is(err, lease.ErrHeld) {
 		job.WaitReason = "object_lease_held"
 		return progress, false, nil
@@ -65,16 +66,24 @@ func (s *Service) cleanupDownloadStep(ctx context.Context, job *workqueue.Job) (
 		return progress, false, err
 	}
 	defer release()
-	generation, err := s.observeGeneration(leaseCtx, source.Authority, source.Repository, source.Digest)
+	prepare, cancelPrepare := downloadCleanupSharedContext(leaseCtx, "cleanup_preparation")
+	defer cancelPrepare()
+	generation, err := s.observeGeneration(prepare, source.Authority, source.Repository, source.Digest)
 	if err != nil {
 		return progress, false, err
 	}
-	present, err := s.downloadManager().CleanupTicketCurrent(leaseCtx, source.CleanupTicket)
+	present, err := s.downloadManager().CleanupTicketCurrent(prepare, source.CleanupTicket)
+	cancelPrepare()
 	if err != nil {
 		return progress, false, err
 	}
 	var proof *artifact.VerifiedPin
 	if progress.Phase < 2 && present {
+		if scheduled {
+			// Full verification keeps the job, object lease, and payload permit.
+			turn.pause()
+			s.updateWorker("download_cleanup", func(state *workerStatus) { state.State = "payload_verification" })
+		}
 		proof, err = s.cache.VerifyAnyPinned(storage.WithIOPurpose(leaseCtx, "cleanup_verification"), source.Authority, source.Repository, source.Digest)
 		if err != nil {
 			return progress, false, err
@@ -94,6 +103,18 @@ func (s *Service) cleanupDownloadStep(ctx context.Context, job *workqueue.Job) (
 			return err
 		}
 		return s.tasks.Leases().Validate(ctx, objectLease)
+	}
+	if scheduled {
+		if !s.resumeDownloadCleanupTurn(leaseCtx) {
+			return progress, false, leaseCtx.Err()
+		}
+		bounded, cancel := downloadCleanupSharedContext(leaseCtx, "cleanup_deletion")
+		defer cancel()
+		result, done, err := s.cleanupDownloadBatches(bounded, job, source, progress, proof, generation, guard)
+		if bounded.Err() == context.DeadlineExceeded && leaseCtx.Err() == nil && pureContextBudget(err) {
+			return result, false, nil
+		}
+		return result, done, err
 	}
 	return s.cleanupDownloadBatches(leaseCtx, job, source, progress, proof, generation, guard)
 }

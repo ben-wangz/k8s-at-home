@@ -12,6 +12,7 @@ import (
 	"registry-hub/internal/distribution"
 	"registry-hub/internal/download"
 	"registry-hub/internal/inventory"
+	"registry-hub/internal/scheduler"
 	"registry-hub/internal/storage"
 	"registry-hub/internal/storage/filesystem"
 	"registry-hub/internal/storage/s3store"
@@ -77,15 +78,13 @@ type Service struct {
 	closeOnce               sync.Once
 	background              sync.WaitGroup
 	backgroundSlots         chan struct{}
-	backgroundScheduler     *backgroundScheduler
-	retentionCleanupOnce    sync.Once
-	retentionCleanupSlots   chan struct{}
+	backgroundScheduler     *scheduler.Scheduler
+	cleanupTimers           *cleanupTimers
 	backgroundReady         map[string]chan struct{}
 	backgroundWake          map[string]chan struct{}
 	backgroundRetryWake     map[string]chan struct{}
 	collectorSlots          chan struct{}
 	collectorPace           <-chan time.Time
-	backgroundPace          <-chan time.Time
 	projectionBacklog       atomic.Bool
 	workerMu                sync.Mutex
 	workerStates            map[string]workerStatus

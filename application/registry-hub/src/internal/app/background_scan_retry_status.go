@@ -16,8 +16,9 @@ const (
 )
 
 type sourceRetryStatusRefreshState struct {
-	nextAt  time.Time
-	backoff time.Duration
+	nextAt     time.Time
+	observedAt time.Time
+	backoff    time.Duration
 }
 
 func (s *Service) refreshSourceRetryStatusIfDue(ctx context.Context, holder lease.Lease, kind string, p *sourceSweepCheckpoint, state *sourceRetryStatusRefreshState) error {
@@ -26,9 +27,12 @@ func (s *Service) refreshSourceRetryStatusIfDue(ctx context.Context, holder leas
 	}
 	bounded, release, admitted := s.beginSourceSweepUnit(ctx, kind)
 	if !admitted {
-		state.deferNext(time.Now())
+		if !scheduledCleanupKind(kind) {
+			state.deferNext(time.Now())
+		}
 		return nil
 	}
+	defer release()
 	statusCtx, cancel := context.WithTimeout(bounded, sourceRetryStatusReadBudget)
 	statusCtx = context.WithValue(statusCtx, diagnosticContextKey{}, backgroundDiagnosticContext{
 		Kind: kind, RunID: p.Status.RunID, Scope: "retry_status_refresh", Budget: sourceRetryStatusReadBudget.Seconds(),
@@ -36,7 +40,6 @@ func (s *Service) refreshSourceRetryStatusIfDue(ctx context.Context, holder leas
 	previous := p.Status
 	err := s.updateSourceRetryStatus(statusCtx, kind, p)
 	cancel()
-	release()
 	completedAt := time.Now()
 	if err != nil {
 		state.deferNext(completedAt)
@@ -50,7 +53,7 @@ func (s *Service) refreshSourceRetryStatusIfDue(ctx context.Context, holder leas
 	if !sourceRetryStatusChanged(previous, p.Status) {
 		return nil
 	}
-	checkpointCtx, cancelCheckpoint := s.backgroundCheckpoint(ctx, kind)
+	checkpointCtx, cancelCheckpoint := s.sourceSweepCheckpointContext(ctx, bounded, kind)
 	p.Status.CheckpointAt = time.Now().UTC()
 	err = s.saveSourceSweep(checkpointCtx, holder, kind, *p)
 	cancelCheckpoint()
@@ -66,6 +69,7 @@ func (s *sourceRetryStatusRefreshState) deferNext(now time.Time) {
 }
 
 func (s *sourceRetryStatusRefreshState) succeeded(now time.Time) {
+	s.observedAt = now
 	s.nextAt = now.Add(sourceRetryStatusRefreshInterval)
 	s.backoff = sourceRetryStatusRefreshInterval
 }

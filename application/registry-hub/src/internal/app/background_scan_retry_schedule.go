@@ -82,19 +82,11 @@ func (s *Service) watchSourceRetrySchedule(ctx context.Context, kind string, upd
 }
 
 func (s *Service) probeSourceRetrySchedule(ctx context.Context, kind string) (time.Time, string, error) {
-	admission, cancelAdmission := context.WithTimeout(ctx, sourceRetryScheduleAdmissionBudget)
-	release, admitted := s.backgroundKindBudget(admission, kind)
-	cancelAdmission()
+	probe, release, admitted := s.beginSourceRetryMaintenance(ctx, kind, "retry_index_discovery", sourceRetryScheduleProbeBudget)
 	if !admitted {
 		return time.Time{}, "retry_index_admission_yield", errBackgroundAdmissionYield
 	}
 	defer release()
-
-	probe, cancelProbe := context.WithTimeout(ctx, sourceRetryScheduleProbeBudget)
-	defer cancelProbe()
-	probe = context.WithValue(probe, diagnosticContextKey{}, backgroundDiagnosticContext{
-		Kind: kind, RunID: requestID(), Scope: "retry_index_discovery", Budget: sourceRetryScheduleProbeBudget.Seconds(),
-	})
 	dueAt, err := firstSourceRetryDueAt(probe, s.store, kind)
 	return dueAt, "retry_index_read_failed", err
 }
@@ -118,19 +110,12 @@ func (s *Service) runSourceRetryIndexRepair(ctx context.Context, holder lease.Le
 		return now.Add(backoff), nextBackoff
 	}
 
-	admission, cancelAdmission := context.WithTimeout(ctx, sourceRetryScheduleAdmissionBudget)
-	release, admitted := s.backgroundKindBudget(admission, kind)
-	cancelAdmission()
+	repairCtx, release, admitted := s.beginSourceRetryMaintenance(ctx, kind, "retry_index_repair", sourceRetryIndexRepairBudget)
 	if !admitted {
 		return deferNext(errBackgroundAdmissionYield)
 	}
 	defer release()
 
-	repairCtx, cancelRepair := context.WithTimeout(ctx, sourceRetryIndexRepairBudget)
-	defer cancelRepair()
-	repairCtx = context.WithValue(repairCtx, diagnosticContextKey{}, backgroundDiagnosticContext{
-		Kind: kind, RunID: requestID(), Scope: "retry_index_repair", Budget: sourceRetryIndexRepairBudget.Seconds(),
-	})
 	repairCtx = inventory.WithWriteGuard(repairCtx, func(check context.Context) error {
 		return lease.NewManager(s.store).Validate(check, holder)
 	})
@@ -141,7 +126,7 @@ func (s *Service) runSourceRetryIndexRepair(ctx context.Context, holder lease.Le
 		return time.Now().Add(sourceRetryIndexRepairInterval), time.Second
 	}
 
-	checkpointCtx, cancelCheckpoint := s.backgroundCheckpoint(ctx, kind)
+	checkpointCtx, cancelCheckpoint := s.sourceSweepCheckpointContext(ctx, repairCtx, kind)
 	p.Status.CheckpointAt = time.Now().UTC()
 	err := s.saveSourceSweep(checkpointCtx, holder, kind, *p)
 	cancelCheckpoint()
@@ -149,6 +134,29 @@ func (s *Service) runSourceRetryIndexRepair(ctx context.Context, holder lease.Le
 		return deferNext(err)
 	}
 	return time.Now().Add(sourceRetryIndexRepairInterval), time.Second
+}
+
+func (s *Service) beginSourceRetryMaintenance(ctx context.Context, kind, scope string, budget time.Duration) (context.Context, func(), bool) {
+	if scheduledCleanupKind(kind) {
+		unit, release, admitted := s.beginSourceSweepUnit(ctx, kind)
+		if !admitted {
+			return nil, nil, false
+		}
+		identity, _ := unit.Value(diagnosticContextKey{}).(backgroundDiagnosticContext)
+		identity.Scope = scope
+		return context.WithValue(unit, diagnosticContextKey{}, identity), release, true
+	}
+	admission, cancelAdmission := context.WithTimeout(ctx, sourceRetryScheduleAdmissionBudget)
+	release, admitted := s.backgroundKindBudget(admission, kind)
+	cancelAdmission()
+	if !admitted {
+		return nil, nil, false
+	}
+	unit, cancel := context.WithTimeout(ctx, budget)
+	unit = context.WithValue(unit, diagnosticContextKey{}, backgroundDiagnosticContext{
+		Kind: kind, RunID: requestID(), Scope: scope, Budget: budget.Seconds(),
+	})
+	return unit, func() { cancel(); release() }, true
 }
 
 func (s *Service) runSourceRetryIndexRepairIfDue(ctx context.Context, holder lease.Lease, kind string, p *sourceSweepCheckpoint, state *sourceRetryIndexRepairState) {

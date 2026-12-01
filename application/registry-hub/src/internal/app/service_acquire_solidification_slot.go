@@ -46,6 +46,7 @@ func (s *Service) acquireSolidificationSlot(ctx context.Context, repair bool) (f
 				s.newSolidifications--
 			}
 			s.solidificationMu.Unlock()
+			s.notifyBackgroundResourceChanged()
 			if s.tasks != nil {
 				s.tasks.WakeDispatch()
 			}

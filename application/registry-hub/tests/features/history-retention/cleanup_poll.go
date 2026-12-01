@@ -130,7 +130,9 @@ func waitForReceiptCleanup(ctx context.Context, environment testkit.CaseContext,
 		case <-ctx.Done():
 			return 0, 0, ctx.Err()
 		case <-deadline.C:
-			return 0, 0, fmt.Errorf("automatic receipt and archive cleanup did not complete within %s: receipts=%d archives=%d", timeout, receipts, archives)
+			receiptStatus, receiptWorker, receiptErr := call(ctx, environment, &credential, http.MethodGet, "/api/v1/workers/receipt_cleanup", "")
+			archiveStatus, archiveWorker, archiveErr := call(ctx, environment, &credential, http.MethodGet, "/api/v1/workers/diagnostic_retention_receipt_archives", "")
+			return 0, 0, fmt.Errorf("automatic receipt and archive cleanup did not complete within %s: receiptsDeleted=%d archivesDeleted=%d receiptWorker=%d %v %v archiveWorker=%d %v %v", timeout, receipts, archives, receiptStatus, receiptWorker, receiptErr, archiveStatus, archiveWorker, archiveErr)
 		case <-ticker.C:
 		}
 	}

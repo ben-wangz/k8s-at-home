@@ -6,6 +6,7 @@ import (
 	"errors"
 	"registry-hub/internal/artifact"
 	"registry-hub/internal/inventory"
+	"registry-hub/internal/scheduler"
 	"registry-hub/internal/storage"
 	"registry-hub/internal/tasks"
 	"testing"
@@ -53,6 +54,7 @@ func TestCacheVerificationUsesSharedPayloadCapacityAndWorkerDiagnostics(t *testi
 	for _, kind := range []string{"cache_verification", "download_cleanup"} {
 		t.Run(kind, func(t *testing.T) {
 			f := newStagedAcceptanceFixture(t, 1<<20)
+			f.service.backgroundScheduler = scheduler.New(2, 1, false)
 			ctx, release, ok := f.service.beginQueueUnit(context.Background(), kind)
 			if !ok || len(f.service.solidificationSlots) != 1 {
 				t.Fatal("verification did not reserve shared payload capacity")
@@ -67,6 +69,13 @@ func TestCacheVerificationUsesSharedPayloadCapacityAndWorkerDiagnostics(t *testi
 			}
 			view := workerView{workerStatus: state}
 			f.service.configureWorkerBudgets(&view)
+			if kind == "download_cleanup" {
+				if view.AdmissionPool != "cleanup" || view.AdmissionCapacity != 1 || view.SharedConcurrency != 2 ||
+					view.ExecutionBudgetSeconds != downloadCleanupSharedBudget.Seconds() || view.PayloadBudgetSeconds != state.ExecutionBudgetSeconds {
+					t.Fatalf("worker API reports the wrong cleanup capacity or budgets: %+v", view)
+				}
+				return
+			}
 			if view.AdmissionPool != "solidification" || view.AdmissionCapacity != 1 || view.ExecutionBudgetSeconds < 300 {
 				t.Fatalf("worker API reports the wrong verification capacity or budget: %+v", view)
 			}

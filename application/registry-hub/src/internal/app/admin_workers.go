@@ -28,6 +28,7 @@ type workerView struct {
 	AdmissionCapacity       int                   `json:"admissionCapacity"`
 	AdmissionBudgetSeconds  float64               `json:"admissionBudgetSeconds"`
 	CheckpointBudgetSeconds float64               `json:"checkpointBudgetSeconds"`
+	PayloadBudgetSeconds    float64               `json:"payloadBudgetSeconds,omitempty"`
 	LeaseOwner              string                `json:"leaseOwner,omitempty"`
 	LeaseFence              uint64                `json:"leaseFence,omitempty"`
 }

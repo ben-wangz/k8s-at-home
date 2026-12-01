@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"registry-hub/internal/storage"
 	"registry-hub/internal/workqueue"
 	"time"
 )
@@ -13,7 +14,7 @@ func pureContextBudget(err error) bool {
 	if joined, ok := err.(interface{ Unwrap() []error }); ok {
 		found := false
 		for _, child := range joined.Unwrap() {
-			if child == nil {
+			if child == nil || child == storage.ErrTimeout {
 				continue
 			}
 			if !pureContextBudget(child) {

@@ -168,6 +168,10 @@ func (c *Cache) cleanupExpiredEntry(ctx context.Context, entry storage.Entry, no
 	identity := strings.TrimPrefix(entry.Key[:identityEnd], "cache/objects/")
 	unlock := c.lockIdentity(identity)
 	defer unlock()
+	return c.cleanupExpiredEntryLocked(ctx, identity, entry, now)
+}
+
+func (c *Cache) cleanupExpiredEntryLocked(ctx context.Context, identity string, entry storage.Entry, now time.Time) (bool, error) {
 	metadata, version, err := c.readMetadataEntry(ctx, entry.Key)
 	if errors.Is(err, storage.ErrNotFound) {
 		return false, nil

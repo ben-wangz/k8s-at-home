@@ -16,8 +16,19 @@ func (s *Service) configureWorkerBudgets(view *workerView) {
 			view.ExecutionBudgetSeconds = 10
 		}
 	}
+	if scheduledCleanupKind(view.ID) {
+		view.AdmissionPool, view.AdmissionCapacity = "cleanup", 1
+		view.SharedConcurrency, view.AdmissionBudgetSeconds, view.CheckpointBudgetSeconds = 2, 0, 5
+		view.ExecutionBudgetSeconds = 15
+		if retentionCleanupKind(view.ID) && view.ID != historyCleanupWorkKind && view.ID != historyCleanupPreviewKind {
+			view.ExecutionBudgetSeconds = historyCleanupRangeBudget.Seconds()
+		}
+	}
 	switch view.ID {
-	case "cache_verification", "download_cleanup", "cache_cleanup", "distribution_verification":
+	case "download_cleanup":
+		view.ExecutionBudgetSeconds = downloadCleanupSharedBudget.Seconds()
+		view.PayloadBudgetSeconds = s.cacheVerificationBudget().Seconds()
+	case "cache_verification", "distribution_verification":
 		view.AdmissionPool, view.AdmissionCapacity = "solidification", cap(s.solidificationSlots)
 		view.SharedConcurrency = view.AdmissionCapacity
 		view.ExecutionBudgetSeconds = s.cacheVerificationBudget().Seconds()

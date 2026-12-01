@@ -53,6 +53,10 @@ func (c *Cache) cleanupOrphanEntry(ctx context.Context, entry storage.Entry) (bo
 	}
 	unlock := c.lockIdentity(identity)
 	defer unlock()
+	return c.cleanupOrphanEntryLocked(ctx, entry)
+}
+
+func (c *Cache) cleanupOrphanEntryLocked(ctx context.Context, entry storage.Entry) (bool, error) {
 	switch {
 	case strings.Contains(entry.Key, "/staging/"):
 		return c.cleanupOrphanStaging(ctx, entry)

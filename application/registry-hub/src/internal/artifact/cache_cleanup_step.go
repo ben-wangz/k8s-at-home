@@ -11,13 +11,22 @@ import (
 )
 
 func (c *Cache) CleanupEntry(ctx context.Context, entry storage.Entry, now time.Time) error {
+	identity, ok := cacheEntryIdentity(entry.Key)
+	if !ok {
+		return nil
+	}
+	lock := c.identityLock(identity)
+	if !lock.TryLock() {
+		return nil
+	}
+	defer lock.Unlock()
 	if strings.Contains(entry.Key, "/representations/") && strings.HasSuffix(entry.Key, ".json") {
-		if _, err := c.cleanupExpiredEntry(ctx, entry, now); err != nil {
+		if _, err := c.cleanupExpiredEntryLocked(ctx, identity, entry, now); err != nil {
 			return err
 		}
 	}
 	if entry.ModTime != 0 && time.Unix(0, entry.ModTime).Before(now.Add(-time.Hour)) {
-		_, err := c.cleanupOrphanEntry(ctx, entry)
+		_, err := c.cleanupOrphanEntryLocked(ctx, entry)
 		return err
 	}
 	return nil

@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"registry-hub/internal/scheduler"
 )
 
 func (s *Service) backgroundBudget(ctx context.Context) (func(), bool) {
@@ -9,50 +10,35 @@ func (s *Service) backgroundBudget(ctx context.Context) (func(), bool) {
 }
 
 func (s *Service) backgroundKindBudget(ctx context.Context, kind string) (func(), bool) {
-	releaseCleanup, admitted := s.acquireRetentionCleanupBudget(ctx, kind)
-	if !admitted {
-		return nil, false
-	}
-	releaseBackground, admitted := s.acquireBackgroundCapacity(ctx, kind)
-	if !admitted {
-		releaseCleanup()
-		return nil, false
-	}
-	return func() {
-		releaseBackground()
-		releaseCleanup()
-	}, true
+	return s.backgroundKindBudgetWithResource(ctx, kind, nil)
 }
 
-func (s *Service) acquireBackgroundCapacity(ctx context.Context, kind string) (func(), bool) {
-	slots, pace := s.backgroundSlots, s.backgroundPace
+func (s *Service) backgroundKindBudgetWithResource(ctx context.Context, kind string, tryResource func() (func(), bool)) (func(), bool) {
+	if s.backgroundScheduler != nil && kind != "storage_inventory" {
+		class := scheduler.Ordinary
+		if scheduledCleanupKind(kind) {
+			class = scheduler.Cleanup
+		}
+		return s.backgroundScheduler.Acquire(ctx, scheduler.Request{
+			Key: kind, Class: class, Urgent: urgentBackgroundKind(ctx, kind), Wake: s.backgroundReady[kind], TryResource: tryResource,
+		})
+	}
+	if tryResource != nil {
+		return tryResource()
+	}
+	slots := s.backgroundSlots
 	if kind == "storage_inventory" {
-		slots, pace = s.collectorSlots, s.collectorPace
+		slots = s.collectorSlots
+		if s.collectorPace != nil {
+			select {
+			case <-ctx.Done():
+				return nil, false
+			case <-s.collectorPace:
+			}
+		}
 	}
 	if ctx.Err() != nil {
 		return nil, false
-	}
-	if s.backgroundScheduler != nil && kind != "storage_inventory" {
-		release, admitted := s.backgroundScheduler.acquire(ctx, kind, urgentBackgroundKind(ctx, kind), s.backgroundReady[kind])
-		if !admitted {
-			return nil, false
-		}
-		if pace != nil {
-			select {
-			case <-ctx.Done():
-				release()
-				return nil, false
-			case <-pace:
-			}
-		}
-		return release, true
-	}
-	if pace != nil {
-		select {
-		case <-ctx.Done():
-			return nil, false
-		case <-pace:
-		}
 	}
 	if slots == nil {
 		return func() {}, true
@@ -69,16 +55,19 @@ func (s *Service) acquireBackgroundCapacity(ctx context.Context, kind string) (f
 	}
 }
 
-func (s *Service) acquireRetentionCleanupBudget(ctx context.Context, kind string) (func(), bool) {
-	if !retentionCleanupKind(kind) {
-		return func() {}, ctx.Err() == nil
+func scheduledCleanupKind(kind string) bool {
+	switch kind {
+	case "cache_cleanup", "reader_cleanup", "staging_reader_cleanup", "upload_cleanup", "task_cleanup", "terminal_cleanup",
+		"download_cleanup", "download_expiry", "download_quota", "storage_orphans":
+		return true
+	default:
+		return retentionCleanupKind(kind)
 	}
-	s.retentionCleanupOnce.Do(func() { s.retentionCleanupSlots = make(chan struct{}, 1) })
-	select {
-	case s.retentionCleanupSlots <- struct{}{}:
-		return func() { <-s.retentionCleanupSlots }, true
-	case <-ctx.Done():
-		return nil, false
+}
+
+func (s *Service) notifyBackgroundResourceChanged() {
+	if s.backgroundScheduler != nil {
+		s.backgroundScheduler.ResourceChanged()
 	}
 }
 
