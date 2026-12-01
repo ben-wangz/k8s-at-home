@@ -43,7 +43,7 @@ func (m *Manager) CleanupExpiredStep(ctx context.Context, entry storage.Entry, n
 		session = value.GarbageSessions[0]
 	}
 	{
-		entries, _, err := m.store.List(leaseCtx, partialObjectPrefix(value.Identity, value.Digest)+"sessions/"+session+"/", "", 16)
+		entries, err := m.firstSessionPage(leaseCtx, partialObjectPrefix(value.Identity, value.Digest)+"sessions/"+session+"/")
 		if err != nil {
 			return err
 		}
@@ -75,4 +75,18 @@ func (m *Manager) CleanupExpiredStep(ctx context.Context, entry storage.Entry, n
 		return err
 	}
 	return m.release(leaseCtx, value.Identity, value.Digest, value.Session)
+}
+
+func (m *Manager) firstSessionPage(ctx context.Context, prefix string) ([]storage.Entry, error) {
+	token := ""
+	for {
+		entries, next, err := m.store.List(ctx, prefix, token, 16)
+		if err != nil || len(entries) != 0 || next == "" {
+			return entries, err
+		}
+		if next == token {
+			return nil, storage.ErrUnavailable
+		}
+		token = next
+	}
 }

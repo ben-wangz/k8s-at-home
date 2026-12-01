@@ -21,6 +21,7 @@ type inventoryListing struct {
 	Limit       int    `json:"limit"`
 	Fingerprint string `json:"fingerprint"`
 	Metadata    bool   `json:"metadata,omitempty"`
+	StateOnly   bool   `json:"stateOnly,omitempty"`
 }
 
 type inventoryDependenciesKey struct{}
@@ -102,12 +103,16 @@ func recordInventoryListing(ctx context.Context, prefix, token string, limit int
 	if d.Listings == nil {
 		d.Listings = map[string]inventoryListing{}
 	}
+	stateOnly := storage.StateListing(ctx)
 	key := inventory.ID("listing", prefix, token, strconv.Itoa(limit), strconv.FormatBool(metadata))
+	if stateOnly {
+		key = inventory.ID("state-listing", key)
+	}
 	if _, exists := d.Listings[key]; !exists && len(d.Listings) >= 256 {
 		d.Invalid = true
 		return
 	}
-	value := inventoryListing{Prefix: prefix, Token: token, Limit: limit, Fingerprint: listingFingerprint(entries, next), Metadata: metadata}
+	value := inventoryListing{Prefix: prefix, Token: token, Limit: limit, Fingerprint: listingFingerprint(entries, next), Metadata: metadata, StateOnly: stateOnly}
 	if old, exists := d.Listings[key]; exists && old.Fingerprint != value.Fingerprint {
 		d.Invalid = true
 	}

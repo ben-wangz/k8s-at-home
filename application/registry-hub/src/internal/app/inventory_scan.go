@@ -40,7 +40,7 @@ func (s *Service) scanInventoryPage(ctx context.Context, state *inventoryScan) e
 	case 0:
 		return s.scanInventoryTasks(ctx, state)
 	case 1:
-		return s.scanInventoryEntry(ctx, state, "cache/objects/", func(ctx context.Context, key string) error {
+		return s.scanInventoryEntry(storage.WithStateListing(ctx), state, "cache/objects/", func(ctx context.Context, key string) error {
 			if !strings.Contains(key, "/representations/") || !strings.HasSuffix(key, ".json") {
 				return nil
 			}

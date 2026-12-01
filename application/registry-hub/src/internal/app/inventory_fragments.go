@@ -144,6 +144,9 @@ func (s *Service) advanceInventoryFragment(ctx context.Context, p *inventoryImag
 }
 
 func (s *Service) inventoryDependencyListing(ctx context.Context, listing inventoryListing) ([]storage.Entry, string, error) {
+	if listing.StateOnly {
+		ctx = storage.WithStateListing(ctx)
+	}
 	if listing.Metadata {
 		return storage.Scan(ctx, s.store, listing.Prefix, listing.Token, listing.Limit)
 	}

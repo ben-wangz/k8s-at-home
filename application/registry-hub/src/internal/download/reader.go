@@ -91,9 +91,10 @@ func (m *Manager) Cleanup(ctx context.Context, now time.Time, olderThan time.Dur
 		limit = 100
 	}
 	removed := 0
+	listCtx := storage.WithStateListing(ctx)
 	token := ""
 	for removed < limit {
-		entries, next, err := m.store.List(ctx, partialPrefix, token, 500)
+		entries, next, err := m.store.List(listCtx, partialPrefix, token, 500)
 		if err != nil {
 			return removed, err
 		}

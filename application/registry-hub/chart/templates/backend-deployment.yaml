@@ -1,3 +1,9 @@
+{{- if not (has .Values.storage.state.backend (list "legacy" "postgres" "sqlite")) }}
+{{- fail "storage.state.backend must be legacy, postgres or sqlite" }}
+{{- end }}
+{{- if and (ne .Values.storage.state.backend "legacy") (not (has .Values.storage.state.bootstrap (list "fresh" "imported"))) }}
+{{- fail "storage.state.bootstrap must be fresh or imported" }}
+{{- end }}
 {{- if and .Values.backend.dnsPolicy (not (has .Values.backend.dnsPolicy (list "Default" "ClusterFirst" "None"))) }}
 {{- fail "backend.dnsPolicy must be Default, ClusterFirst, or None" }}
 {{- end }}
@@ -78,6 +84,21 @@ spec:
               value: {{ .Values.storage.backend | quote }}
             - name: REGISTRY_HUB_FILESYSTEM_ROOT
               value: {{ .Values.storage.filesystemRoot | quote }}
+            {{- if ne .Values.storage.state.backend "legacy" }}
+            - name: REGISTRY_HUB_STATE_BACKEND
+              value: {{ .Values.storage.state.backend | quote }}
+            - name: REGISTRY_HUB_STATE_BOOTSTRAP
+              value: {{ .Values.storage.state.bootstrap | quote }}
+            {{- end }}
+            {{- if eq .Values.storage.state.backend "postgres" }}
+            - name: REGISTRY_HUB_STATE_POSTGRES_DSN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "storage.state.postgres.dsnSecret is required" .Values.storage.state.postgres.dsnSecret | quote }}
+                  key: {{ required "storage.state.postgres.dsnKey is required" .Values.storage.state.postgres.dsnKey | quote }}
+            - name: REGISTRY_HUB_STATE_POSTGRES_MAX_CONNECTIONS
+              value: {{ .Values.storage.state.postgres.maxConnections | quote }}
+            {{- end }}
             - name: REGISTRY_HUB_REGISTRY_INSPECTION_CONFIG
               value: {{ toJson .Values.backend.registryInspection.config | quote }}
             - name: REGISTRY_HUB_GC_MODE
@@ -286,6 +307,10 @@ spec:
               readOnly: true
             - name: tmp
               mountPath: /tmp
+            {{- if eq .Values.storage.state.backend "sqlite" }}
+            - name: state-db
+              mountPath: /var/lib/registry-hub-state
+            {{- end }}
             {{- if eq .Values.storage.backend "s3" }}
             - name: s3-replay
               mountPath: {{ .Values.storage.s3.replayDirectory }}
@@ -311,6 +336,11 @@ spec:
                 path: ca.crt
         - name: tmp
           emptyDir: {}
+        {{- if eq .Values.storage.state.backend "sqlite" }}
+        - name: state-db
+          persistentVolumeClaim:
+            claimName: {{ default (printf "%s-state" (include "registry-hub.fullname" .)) .Values.storage.state.sqlite.existingClaim | quote }}
+        {{- end }}
         {{- if eq .Values.storage.backend "s3" }}
         - name: s3-replay
           emptyDir:

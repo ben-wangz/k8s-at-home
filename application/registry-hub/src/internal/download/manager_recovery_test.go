@@ -5,11 +5,14 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"registry-hub/internal/artifact"
 	"registry-hub/internal/storage"
+	"registry-hub/internal/storage/dbstate"
+	"registry-hub/internal/storage/splitstore"
 )
 
 func TestOldFenceCannotCommitAfterOwnershipTakeover(t *testing.T) {
@@ -47,7 +50,23 @@ func TestOldFenceCannotCommitAfterOwnershipTakeover(t *testing.T) {
 }
 
 func TestCleanupReclaimsExpiredChunksAndQuota(t *testing.T) {
-	ctx, store := testDownloadStore(t)
+	t.Run("legacy", func(t *testing.T) {
+		ctx, store := testDownloadStore(t)
+		checkExpiredDownloadCleanup(t, ctx, store)
+	})
+	t.Run("sqlite", func(t *testing.T) {
+		ctx, payload := testDownloadStore(t)
+		state, err := dbstate.Open(ctx, "sqlite", filepath.Join(t.TempDir(), "state.db"), 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer state.Close()
+		checkExpiredDownloadCleanup(t, ctx, splitstore.New(state, payload, false))
+	})
+}
+
+func checkExpiredDownloadCleanup(t *testing.T, ctx context.Context, store storage.Store) {
+	t.Helper()
 	content := []byte("abcdefgh")
 	digest := artifact.CalculateSHA256(content)
 	created := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)

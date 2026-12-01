@@ -27,6 +27,13 @@ func main() {
 	slog.SetDefault(logger)
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
+		case "migrate-state":
+			if err := migrateState(os.Args[2:]); err != nil {
+				logger.Error("state migration failed", "error", err)
+				closeLogger()
+				os.Exit(1)
+			}
+			return
 		case "initialize":
 			if err := initializeInternal(); err != nil {
 				slog.Error("initialization failed", "error", err)

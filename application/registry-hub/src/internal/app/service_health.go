@@ -2,11 +2,24 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"registry-hub/internal/storage"
 	"sync"
 	"sync/atomic"
 	"time"
 )
+
+func probeBackendStorage(ctx, lifecycle context.Context, store storage.Store, payloadProbe func(context.Context) error) error {
+	if err := storage.ProbeWithCleanupContext(ctx, lifecycle, store); err != nil {
+		return err
+	}
+	if payloadProbe != nil {
+		if err := payloadProbe(attributedStorageContext(ctx, "list", "")); err != nil {
+			return fmt.Errorf("payload storage probe: %w", err)
+		}
+	}
+	return nil
+}
 
 type healthProbeStatus struct {
 	LastProbeAt     *time.Time `json:"lastProbeAt"`
@@ -24,7 +37,7 @@ func (s *Service) runHealthProbes(ctx context.Context) {
 		s.runHealthProbe(ctx, func(probeCtx context.Context) error {
 			probeCtx = withStorageReason(probeCtx, "health_probe")
 			probeCtx = context.WithValue(probeCtx, diagnosticContextKey{}, backgroundDiagnosticContext{Kind: "storage_probe", Scope: "execution"})
-			return storage.ProbeWithCleanupContext(probeCtx, ctx, s.store)
+			return probeBackendStorage(probeCtx, ctx, s.store, s.payloadProbe)
 		}, &s.storageHealthy, &s.storageProbeAt, &s.storageProbeSuccess)
 	}()
 	go func() {

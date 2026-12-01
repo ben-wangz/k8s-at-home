@@ -121,9 +121,10 @@ func (c *Cache) RebuildRepresentationIndexes(ctx context.Context) error {
 
 	rebuilt := make(map[string]cacheRepresentationIndex)
 	known := make(map[string]struct{})
+	listCtx := storage.WithStateListing(ctx)
 	token := ""
 	for {
-		entries, next, err := c.store.List(ctx, "cache/objects/", token, 500)
+		entries, next, err := c.store.List(listCtx, "cache/objects/", token, 500)
 		if err != nil {
 			return err
 		}

@@ -18,7 +18,7 @@ type RepresentationRecovery struct {
 
 // RebuildRepresentationStep requires the caller to pause cache mutations for the generation.
 func (c *Cache) RebuildRepresentationStep(ctx context.Context, state *RepresentationRecovery) error {
-	entry, ok, err := state.Cursor.Peek(ctx, c.store, "cache/objects/", 16)
+	entry, ok, err := state.Cursor.Peek(storage.WithStateListing(ctx), c.store, "cache/objects/", 16)
 	if err != nil {
 		return err
 	}

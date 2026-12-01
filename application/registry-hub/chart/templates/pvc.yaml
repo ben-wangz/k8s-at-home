@@ -13,6 +13,24 @@ spec:
       storage: {{ .Values.backend.persistence.size }}
   {{- include "common.storage.class" (dict "persistence" (dict "storageClass" .Values.backend.persistence.storageClassName) "global" .Values.global) | nindent 2 }}
 {{- end }}
+{{- if and (eq .Values.storage.state.backend "sqlite") (not .Values.storage.state.sqlite.existingClaim) }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "registry-hub.fullname" . }}-state
+  annotations:
+    helm.sh/resource-policy: "keep"
+  labels:
+    {{- include "registry-hub.labels" . | nindent 4 }}
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: {{ .Values.storage.state.sqlite.size }}
+  {{- include "common.storage.class" (dict "persistence" (dict "storageClass" .Values.storage.state.sqlite.storageClassName) "global" .Values.global) | nindent 2 }}
+{{- end }}
 {{- if and (eq .Values.registry.storage.type "filesystem") (not .Values.registry.storage.filesystem.existingClaim) }}
 ---
 apiVersion: v1

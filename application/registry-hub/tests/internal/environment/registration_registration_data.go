@@ -55,6 +55,7 @@ var scenarioReleaseKeys = map[string]string{
 	"feature-client-auth-catalog":     "authcat",
 	"feature-upstream-auth-transport": "upauth",
 	"feature-backend-s3":              "backs3",
+	"feature-state-sqlite":            "sqlite",
 	"feature-upstream-latency":        "lat",
 	"feature-upstream-latency-s3":     "lats3",
 	"feature-upstream-matrix-s3":      "ups3",

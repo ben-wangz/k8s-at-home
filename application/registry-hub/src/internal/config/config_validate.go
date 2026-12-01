@@ -145,6 +145,9 @@ func (c Config) Validate() error {
 	if c.StorageBackend == "s3" && c.S3.Bucket == "" {
 		return errors.New("REGISTRY_HUB_S3_BUCKET is required for S3 storage")
 	}
+	if err := c.State.validate(c.StorageBackend, c.FilesystemRoot); err != nil {
+		return err
+	}
 	if c.AdminAuth.Empty() {
 		return errors.New("REGISTRY_HUB_ADMIN_AUTH_CONFIG is required")
 	}

@@ -12,7 +12,7 @@ func (c *Cache) ListCompleteRepresentations(ctx context.Context, token string, l
 	if limit <= 0 || limit > 1000 {
 		limit = 100
 	}
-	entries, next, err := c.store.List(ctx, "cache/objects/", token, limit)
+	entries, next, err := c.store.List(storage.WithStateListing(ctx), "cache/objects/", token, limit)
 	if err != nil {
 		return nil, "", err
 	}

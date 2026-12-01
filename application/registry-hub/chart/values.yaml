@@ -14,7 +14,7 @@ backend:
   image:
     registry: ghcr.io
     repository: ben-wangz/k8s-at-home-registry-hub-backend
-    tag: 0.2.34
+    tag: 0.2.35
     digest: ""
     pullPolicy: IfNotPresent
   serviceAccount:
@@ -158,6 +158,17 @@ registry:
 storage:
   backend: filesystem
   filesystemRoot: /var/lib/registry-hub
+  state:
+    backend: legacy
+    bootstrap: imported
+    postgres:
+      dsnSecret: ""
+      dsnKey: dsn
+      maxConnections: 10
+    sqlite:
+      existingClaim: ""
+      size: 10Gi
+      storageClassName: ""
   s3:
     endpoint: ""
     region: us-east-1

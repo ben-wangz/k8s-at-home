@@ -26,7 +26,7 @@ type referrerCursor struct {
 }
 
 func loadCursorKey(ctx context.Context, store storage.Store) ([]byte, error) {
-	object, err := store.Get(ctx, "system/referrers/cursor-key")
+	object, err := store.Get(ctx, cursorKeyPath)
 	if err == nil {
 		defer object.Body.Close()
 		key, readErr := io.ReadAll(io.LimitReader(object.Body, 64))
@@ -42,11 +42,11 @@ func loadCursorKey(ctx context.Context, store storage.Store) ([]byte, error) {
 	if _, err := rand.Read(key); err != nil {
 		return nil, err
 	}
-	if _, err := store.Put(ctx, "system/referrers/cursor-key", bytes.NewReader(key), int64(len(key)), storage.PutOptions{IfAbsent: true}); err != nil {
+	if _, err := store.Put(ctx, cursorKeyPath, bytes.NewReader(key), int64(len(key)), storage.PutOptions{IfAbsent: true}); err != nil {
 		if !errors.Is(err, storage.ErrAlreadyExists) && !errors.Is(err, storage.ErrConditionFailed) {
 			return nil, err
 		}
-		object, getErr := store.Get(ctx, "system/referrers/cursor-key")
+		object, getErr := store.Get(ctx, cursorKeyPath)
 		if getErr != nil {
 			return nil, getErr
 		}

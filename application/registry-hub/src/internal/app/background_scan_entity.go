@@ -11,7 +11,12 @@ import (
 var errSourceBudgetYield = errors.New("source execution budget yielded")
 
 func (s *Service) sourceSweepEntity(ctx context.Context, kind, prefix string, p *sourceSweepCheckpoint, step sourceSweepStep) bool {
-	entry, found, err := p.Cursor.Peek(ctx, s.store, prefix, 32)
+	listCtx := ctx
+	switch kind {
+	case "source_downloads", "history_downloads", "download_expiry", "source_cache":
+		listCtx = storage.WithStateListing(ctx)
+	}
+	entry, found, err := p.Cursor.Peek(listCtx, s.store, prefix, 32)
 	if err != nil {
 		if errors.Is(err, errHistoryCleanupRequestBudget) || ctx.Err() != nil && pureContextBudget(err) {
 			return false

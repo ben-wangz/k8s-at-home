@@ -2,6 +2,17 @@ package storage
 
 import "context"
 
+type stateListingKey struct{}
+
+func WithStateListing(ctx context.Context) context.Context {
+	return context.WithValue(ctx, stateListingKey{}, true)
+}
+
+func StateListing(ctx context.Context) bool {
+	stateOnly, _ := ctx.Value(stateListingKey{}).(bool)
+	return stateOnly
+}
+
 type Fingerprinter interface {
 	Fingerprint(context.Context, string) (Entry, string, error)
 }

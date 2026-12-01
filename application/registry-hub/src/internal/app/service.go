@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -14,8 +13,6 @@ import (
 	"registry-hub/internal/inventory"
 	"registry-hub/internal/scheduler"
 	"registry-hub/internal/storage"
-	"registry-hub/internal/storage/filesystem"
-	"registry-hub/internal/storage/s3store"
 	"registry-hub/internal/tasks"
 	"registry-hub/internal/upstream"
 	"sync"
@@ -68,6 +65,7 @@ type Service struct {
 	limiter                 *requestLimiter
 	gc                      *gcController
 	storageHealthy          atomic.Bool
+	payloadProbe            func(context.Context) error
 	registryHealthy         atomic.Bool
 	storageProbeAt          atomic.Int64
 	registryProbeAt         atomic.Int64
@@ -106,23 +104,18 @@ type Service struct {
 func New(cfg config.Config, logger *slog.Logger) (*Service, error) {
 	cfg.Diagnostics = cfg.Diagnostics.WithDefaults()
 	serviceMetrics := newMetrics()
-	var store storage.Store
-	var err error
-	switch cfg.StorageBackend {
-	case "filesystem":
-		store, err = filesystem.New(cfg.FilesystemRoot)
-	case "s3":
-		store, err = s3store.New(context.Background(), cfg.S3)
-	default:
-		err = errors.New("unsupported storage backend")
-	}
+	store, err := openServiceStore(context.Background(), cfg)
 	if err != nil {
 		return nil, err
+	}
+	var payloadProbe func(context.Context) error
+	if payload, ok := store.(interface{ CheckPayload(context.Context) error }); ok {
+		payloadProbe = payload.CheckPayload
 	}
 	controlled := &recoveryStore{Store: store}
 	store = newObservedStore(controlled, serviceMetrics, logger)
 	probeCtx, probeCancel := context.WithTimeout(context.Background(), 30*time.Second)
-	err = storage.ProbeWithCleanupContext(probeCtx, context.Background(), store)
+	err = probeBackendStorage(probeCtx, context.Background(), store, payloadProbe)
 	probeCancel()
 	if err != nil {
 		logger.Warn("storage conditional operation probe failed", "backend", cfg.StorageBackend, "error_class", "storage")
@@ -173,7 +166,8 @@ func New(cfg config.Config, logger *slog.Logger) (*Service, error) {
 	service := &Service{
 		startedAt: time.Now().UTC(), instanceID: requestID(), diagnosticEvents: make(chan diagnostics.Event, 256), diagnosticSourceWakes: make(chan diagnosticSourceWake, 256), diagnosticSourcePending: make(map[string]struct{}), diagnosticBatchWake: make(chan struct{}, 1),
 		cfg: cfg, logger: logger, store: store, registry: registry, upstream: remote,
-		cache: artifact.NewCache(store), gate: gate, metrics: serviceMetrics, cursorKey: cursorKey, ctx: ctx, cancel: cancel,
+		payloadProbe: payloadProbe,
+		cache:        artifact.NewCache(store), gate: gate, metrics: serviceMetrics, cursorKey: cursorKey, ctx: ctx, cancel: cancel,
 		records:     tasks.NewRecords(store),
 		clientSlots: make(chan struct{}, 128), noAuthSlots: make(chan struct{}, 16),
 		pushSlots: make(chan struct{}, 16), upstreamSlots: make(chan struct{}, 32),

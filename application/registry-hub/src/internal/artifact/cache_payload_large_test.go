@@ -2,13 +2,16 @@ package artifact
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"registry-hub/internal/storage"
+	"registry-hub/internal/storage/dbstate"
 	"registry-hub/internal/storage/filesystem"
+	"registry-hub/internal/storage/splitstore"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -119,5 +122,37 @@ func consumeLargeLayer(t *testing.T, cache *Cache, digest string, size int64) {
 	closeErr := object.Body.Close()
 	if readErr != nil || closeErr != nil || count != size {
 		t.Fatalf("consume count=%d, read=%v, close=%v", count, readErr, closeErr)
+	}
+}
+
+func TestDatabaseStateStreamsLargeCachePayload(t *testing.T) {
+	ctx := t.Context()
+	state, err := dbstate.Open(ctx, "sqlite", filepath.Join(t.TempDir(), "state.db"), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer state.Close()
+	payload, err := filesystem.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer payload.Close()
+	cache := NewCache(splitstore.New(state, payload, false))
+	size := int64(dbstate.MaxRecordBytes + 1)
+	hash := sha256.New()
+	if _, err := io.CopyN(hash, &generatedLayer{}, size); err != nil {
+		t.Fatal(err)
+	}
+	digest := "sha256:" + hex.EncodeToString(hash.Sum(nil))
+	if err := cache.Put(ctx, "example.test", "large/image", digest, "application/octet-stream", io.LimitReader(&generatedLayer{}, size), size); err != nil {
+		t.Fatal(err)
+	}
+	consumeLargeLayer(t, cache, digest, size)
+	if _, err := cache.VerifyAny(ctx, "example.test", "large/image", digest); err != nil {
+		t.Fatal(err)
+	}
+	stats, err := cache.Stats(ctx, time.Hour)
+	if err != nil || stats.Objects != 1 || stats.Bytes != size {
+		t.Fatalf("cache accounting: %+v, %v", stats, err)
 	}
 }

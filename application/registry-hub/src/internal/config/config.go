@@ -113,6 +113,7 @@ type Config struct {
 	DistributionCA                string
 	DistributionRedirectEndpoints []string
 	StorageBackend                string
+	State                         StateStorage
 	FilesystemRoot                string
 	S3                            S3
 	UpstreamAuth                  map[string]UpstreamAuth

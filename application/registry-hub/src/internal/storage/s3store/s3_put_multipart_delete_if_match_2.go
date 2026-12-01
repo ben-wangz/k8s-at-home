@@ -44,6 +44,10 @@ func (s *Store) List(ctx context.Context, prefix, token string, limit int) ([]st
 	return s.list(ctx, prefix, token, "", limit)
 }
 
+func (s *Store) ListPageAfter(ctx context.Context, prefix, token, after string, limit int) ([]storage.Entry, string, error) {
+	return s.list(ctx, prefix, token, after, limit)
+}
+
 func (s *Store) ListAfter(ctx context.Context, prefix, after string, limit int) ([]storage.Entry, error) {
 	var entries []storage.Entry
 	token := ""

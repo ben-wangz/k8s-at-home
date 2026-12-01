@@ -24,5 +24,10 @@ func expectedPersistentClaims(values map[string]any, fullname string) (map[strin
 			return nil, fmt.Errorf("unsupported %s storage backend %q", component, backend)
 		}
 	}
+	state := testkit.Map(testkit.Map(values["storage"])["state"])
+	sqlite := testkit.Map(state["sqlite"])
+	if testkit.String(state["backend"]) == "sqlite" && testkit.String(sqlite["existingClaim"]) == "" {
+		expected[fullname+"-state"] = testkit.String(sqlite["size"])
+	}
 	return expected, nil
 }
