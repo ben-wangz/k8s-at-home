@@ -3,6 +3,10 @@ apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: {{ include "registry-hub.fullname" . }}-backend
+  {{- with .Values.backend.persistence.annotations }}
+  annotations:
+    {{- include "common.tplvalues.render" (dict "value" . "context" $) | nindent 4 }}
+  {{- end }}
   labels:
     {{- include "registry-hub.labels" . | nindent 4 }}
 spec:
@@ -11,9 +15,9 @@ spec:
   resources:
     requests:
       storage: {{ .Values.backend.persistence.size }}
-  {{- include "common.storage.class" (dict "persistence" (dict "storageClass" .Values.backend.persistence.storageClassName) "global" .Values.global) | nindent 2 }}
+  {{- include "registry-hub.storageClass" (dict "persistence" .Values.backend.persistence "global" .Values.global) | nindent 2 }}
 {{- end }}
-{{- if and (eq .Values.storage.state.backend "sqlite") (not .Values.storage.state.sqlite.existingClaim) }}
+{{- if and (eq .Values.storage.state.backend "sqlite") .Values.storage.state.sqlite.enabled (not .Values.storage.state.sqlite.existingClaim) }}
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -25,18 +29,22 @@ metadata:
     {{- include "registry-hub.labels" . | nindent 4 }}
 spec:
   accessModes:
-    - ReadWriteOnce
+    {{- toYaml .Values.storage.state.sqlite.accessModes | nindent 4 }}
   resources:
     requests:
       storage: {{ .Values.storage.state.sqlite.size }}
-  {{- include "common.storage.class" (dict "persistence" (dict "storageClass" .Values.storage.state.sqlite.storageClassName) "global" .Values.global) | nindent 2 }}
+  {{- include "registry-hub.storageClass" (dict "persistence" .Values.storage.state.sqlite "global" .Values.global) | nindent 2 }}
 {{- end }}
-{{- if and (eq .Values.registry.storage.type "filesystem") (not .Values.registry.storage.filesystem.existingClaim) }}
+{{- if and (eq .Values.registry.storage.type "filesystem") .Values.registry.storage.filesystem.enabled (not .Values.registry.storage.filesystem.existingClaim) }}
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: {{ include "registry-hub.fullname" . }}-registry
+  {{- with .Values.registry.storage.filesystem.annotations }}
+  annotations:
+    {{- include "common.tplvalues.render" (dict "value" . "context" $) | nindent 4 }}
+  {{- end }}
   labels:
     {{- include "registry-hub.labels" . | nindent 4 }}
 spec:
@@ -45,5 +53,5 @@ spec:
   resources:
     requests:
       storage: {{ .Values.registry.storage.filesystem.size }}
-  {{- include "common.storage.class" (dict "persistence" (dict "storageClass" .Values.registry.storage.filesystem.storageClassName) "global" .Values.global) | nindent 2 }}
+  {{- include "registry-hub.storageClass" (dict "persistence" .Values.registry.storage.filesystem "global" .Values.global) | nindent 2 }}
 {{- end }}

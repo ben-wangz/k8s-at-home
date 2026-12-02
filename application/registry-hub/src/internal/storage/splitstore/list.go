@@ -53,33 +53,13 @@ func (s *Store) listPage(ctx context.Context, prefix, token string, limit int) (
 		}
 		return s.listMixedPage(ctx, prefix, after, continuation, limit)
 	}
-	var after string
-	var legacyPage []storage.Entry
-	var legacyNext string
-	decoded, encoded := strings.CutPrefix(token, tokenPrefix)
-	switch {
-	case encoded || !s.legacyTokens || token == "":
-		after = decoded
-	default:
-		var err error
-		legacyPage, legacyNext, err = storage.Scan(ctx, s.payload, prefix, token, limit)
-		if err != nil || len(legacyPage) == 0 {
-			return nil, legacyNext, err
-		}
+	after, encoded := strings.CutPrefix(token, tokenPrefix)
+	if !encoded && token != "" {
+		return nil, "", storage.ErrInvalidKey
 	}
 	if storage.StateListing(ctx) || !matchPayload(prefix, true) {
-		var entries []storage.Entry
-		var err error
-		if len(legacyPage) > 0 {
-			entries, err = s.state.ListFrom(ctx, prefix, legacyPage[0].Key, limit+1)
-		} else {
-			entries, err = s.state.ListAfter(ctx, prefix, after, limit+1)
-		}
+		entries, err := s.state.ListAfter(ctx, prefix, after, limit+1)
 		return finishPage(entries, "", limit, err)
-	}
-	if len(legacyPage) > 0 {
-		entries, err := s.state.ListFrom(ctx, prefix, legacyPage[0].Key, limit+1)
-		return mergePage(entries, legacyPage, legacyNext != "", limit, err)
 	}
 	return s.listMixedPage(ctx, prefix, after, "", limit)
 }

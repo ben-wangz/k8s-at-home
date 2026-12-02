@@ -92,7 +92,8 @@ func (s *Service) runSourceSweepStateLeader(ctx context.Context, holder lease.Le
 				continue
 			}
 		}
-		if !scanDue {
+		protectionWaitDue := kind == "task_reconciliation" && s.protectionTaskWaits.due(time.Now()) && s.canReconcileProtectionWaits()
+		if !scanDue && !protectionWaitDue {
 			if err := s.refreshSourceRetryStatusIfDue(ctx, holder, kind, &p, &retryStatus); err != nil {
 				s.backgroundEvent(kind, "checkpoint_failed", err)
 				return

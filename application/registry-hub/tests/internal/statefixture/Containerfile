@@ -1,0 +1,13 @@
+ARG GO_IMAGE
+FROM ${GO_IMAGE} AS build
+ARG GOPROXY=https://goproxy.cn,direct
+WORKDIR /src
+COPY src/go.mod src/go.sum ./
+RUN go mod download
+COPY src/internal/ ./internal/
+RUN --mount=type=cache,target=/root/.cache/go-build CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /state-fixture ./internal/testfixture
+
+FROM scratch
+COPY --from=build /state-fixture /state-fixture
+USER 65532:65532
+ENTRYPOINT ["/state-fixture"]

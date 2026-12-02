@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"registry-hub/internal/lease"
 	"registry-hub/internal/tasks"
+	"time"
 )
 
 func (s *solidifier) processBlob(ctx context.Context, task *tasks.Task, taskLease lease.Lease) error {
@@ -93,6 +94,10 @@ func (s *solidifier) processBlob(ctx context.Context, task *tasks.Task, taskLeas
 }
 
 func (s *solidifier) TaskYielded(ctx context.Context, task *tasks.Task) {
+	if isProtectionTaskWait(*task) {
+		s.service.protectionTaskWaits.add(task.ID, time.Now())
+		s.service.signalTaskReconciliation()
+	}
 	if task.Kind != tasks.BlobKind {
 		return
 	}

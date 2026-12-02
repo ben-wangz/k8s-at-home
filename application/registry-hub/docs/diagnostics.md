@@ -348,7 +348,7 @@ The Secret supplies `REGISTRY_HUB_REGISTRY_INSPECTION_ACCESS_KEY_ID` and `REGIST
 
 ## Verification
 
-The independent `feature-diagnostics` and `feature-diagnostics-s3` cluster scenarios require completed accounting for both domains. They reconcile object/category pages, verify the uploaded fixture, independently count registry file bytes, and check retained report identity after a backend restart. The S3 scenario stores backend state in a dedicated fixture; registry inspection uses a read-only filesystem mount. See the [test guide](../tests/features/minimal/README.md).
+The independent `feature-diagnostics` and `feature-diagnostics-s3` cluster scenarios require completed accounting for both domains. They reconcile object/category pages, verify the uploaded fixture, independently count registry file bytes, and check retained report identity after a backend restart. Both scenarios use SQLite for authoritative state. The S3 scenario stores payloads in a dedicated fixture, while registry inspection uses a read-only filesystem mount. See the [test guide](../tests/features/minimal/README.md).
 
 The backend regression `TestInventoryRefreshWithAllStorageReadsDelayed` measures initial publication and refresh with one millisecond added to each GET, HEAD, PUT and LIST. It changes a reference during construction and reloads the committed checkpoint after every step. The default four-root case targets 60 seconds for initial publication and 30 seconds for refresh. Set `REGISTRY_HUB_TEST_INVENTORY_SCALE=1` for 20 completed roots, with targets of 180 and 120 seconds. It does not simulate every S3 latency distribution or the larger historical graph fixture.
 

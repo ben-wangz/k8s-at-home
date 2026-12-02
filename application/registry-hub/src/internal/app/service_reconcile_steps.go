@@ -131,17 +131,17 @@ func (s *Service) reconcileTaskResourceWait(ctx context.Context, task tasks.Task
 			return err
 		}
 	case "protection_busy", "protection_reconcile_pending", "protection_write_pending":
-		if !strings.HasPrefix(task.WaitResourceKey, "protection/") {
-			return nil
-		}
-		sessionID := strings.TrimPrefix(task.WaitResourceKey, "protection/")
-		session, active, err := s.gate.protectionSession(ctx, sessionID)
-		if err != nil || active && (session.PendingOperations != 0 || session.RemoteWritePermit != "" || session.UncertainRemoteResult || session.RemoteWrite != nil) {
+		ready, err := s.protectionTaskWaitReady(ctx, task)
+		if err != nil || !ready {
 			return err
 		}
 	default:
 		return nil
 	}
+	return s.wakeReconciledTask(ctx, task)
+}
+
+func (s *Service) wakeReconciledTask(ctx context.Context, task tasks.Task) error {
 	_, err := s.tasks.WakeMatching(ctx, task)
 	if errors.Is(err, storage.ErrConditionFailed) || errors.Is(err, storage.ErrNotFound) {
 		return nil

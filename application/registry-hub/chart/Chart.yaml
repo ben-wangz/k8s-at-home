@@ -1,7 +1,7 @@
 apiVersion: v2
 name: registry-hub
-version: 0.1.41
-appVersion: "0.2.35"
+version: 0.1.42
+appVersion: "0.2.36"
 description: A local-first OCI Registry proxy with persistent artifact solidification
 type: application
 keywords:
@@ -14,6 +14,10 @@ dependencies:
     tags:
       - bitnami-common
     version: 2.x.x
+  - name: postgresql
+    repository: oci://registry-1.docker.io/bitnamicharts
+    condition: postgresql.enabled
+    version: 18.5.17
 annotations:
   registry-hub/images: |
     - name: registry-hub-backend

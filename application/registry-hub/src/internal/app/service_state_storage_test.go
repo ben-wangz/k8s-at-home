@@ -22,62 +22,47 @@ import (
 	"registry-hub/internal/storage/filesystem"
 )
 
-func TestImportedStateStartsServiceWithExistingLeaseAndPayload(t *testing.T) {
+func TestDatabaseStateStartsServiceWithExistingLeaseAndPayload(t *testing.T) {
 	for _, backend := range []string{"sqlite", "postgres"} {
 		t.Run(backend, func(t *testing.T) {
 			cfg := config.Config{StorageBackend: "filesystem", FilesystemRoot: t.TempDir()}
 			cfg.State = config.StateStorage{
-				Backend: backend, Bootstrap: "imported", SQLitePath: filepath.Join(t.TempDir(), "state.db"),
+				Backend: backend, SQLitePath: filepath.Join(t.TempDir(), "state.db"),
 				PostgresDSN: os.Getenv("REGISTRY_HUB_TEST_POSTGRES_SERVICE_DSN"), PostgresMaxConnections: 4,
 			}
 			if backend == "postgres" && cfg.State.PostgresDSN == "" {
 				t.Skip("requires a dedicated PostgreSQL service test database")
 			}
-			runImportedStateService(t, cfg)
+			runDatabaseStateService(t, cfg)
 		})
 	}
 }
 
-func runImportedStateService(t *testing.T, cfg config.Config) {
+func runDatabaseStateService(t *testing.T, cfg config.Config) {
 	ctx := t.Context()
-	files, err := filesystem.New(cfg.FilesystemRoot)
+	initial, err := openServiceStore(ctx, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer files.Close()
-	key, err := loadCursorKey(ctx, files)
+	defer initial.Close()
+	key, err := loadCursorKey(ctx, initial)
 	if err != nil {
 		t.Fatal(err)
 	}
-	original, err := lease.NewManager(files).Acquire(ctx, "test/migration", "previous-writer", time.Minute)
+	original, err := lease.NewManager(initial).Acquire(ctx, "test/restart", "previous-writer", time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := lease.NewManager(files).Release(ctx, original); err != nil {
+	if err := lease.NewManager(initial).Release(ctx, original); err != nil {
 		t.Fatal(err)
 	}
-	legacyEntry, err := files.Head(ctx, original.Key)
+	payload := "cache/objects/restart/data"
+	data, err := initial.Put(ctx, payload, strings.NewReader("payload"), 7, storage.PutOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	payload := "cache/objects/migration/data"
-	data, err := files.Put(ctx, payload, strings.NewReader("payload"), 7, storage.PutOptions{})
-	if err != nil {
+	if err := initial.Close(); err != nil {
 		t.Fatal(err)
-	}
-	if opened, err := openServiceStore(ctx, cfg); err == nil {
-		opened.Close()
-		t.Fatal("unactivated database started")
-	}
-	fresh := cfg
-	fresh.State.Bootstrap = "fresh"
-	if opened, err := openServiceStore(ctx, fresh); err == nil {
-		opened.Close()
-		t.Fatal("empty state accepted over an existing object store")
-	}
-	imported, err := MigrateState(ctx, cfg)
-	if err != nil || imported.Objects != 2 {
-		t.Fatalf("migration objects = %d, error = %v", imported.Objects, err)
 	}
 	registry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -95,13 +80,9 @@ func runImportedStateService(t *testing.T, cfg config.Config) {
 	}
 	defer service.Close()
 	if string(service.cursorKey) != string(key) {
-		t.Fatal("startup regenerated the imported signing key")
+		t.Fatal("restart regenerated the signing key")
 	}
-	importedEntry, err := service.store.Head(ctx, original.Key)
-	if err != nil || sourceEntryIdentity(importedEntry) != sourceEntryIdentity(legacyEntry) {
-		t.Fatalf("migration changed the source identity used by durable retries: %+v, %v", importedEntry, err)
-	}
-	newLease, err := service.tasks.Leases().Acquire(ctx, "test/migration", "candidate", time.Minute)
+	newLease, err := service.tasks.Leases().Acquire(ctx, "test/restart", "candidate", time.Minute)
 	if err != nil || newLease.FencingToken != original.FencingToken+1 {
 		t.Fatalf("continued lease = %+v error = %v", newLease, err)
 	}
@@ -109,8 +90,13 @@ func runImportedStateService(t *testing.T, cfg config.Config) {
 	if err != nil || entry.Version != data.Version || entry.Size != data.Size {
 		t.Fatalf("existing payload = %+v error = %v", entry, err)
 	}
-	if err := lease.NewManager(files).Validate(ctx, newLease); !errors.Is(err, lease.ErrLost) {
-		t.Fatalf("database write changed the original file store: %v", err)
+	files, err := filesystem.OpenReadOnly(cfg.FilesystemRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer files.Close()
+	if _, err := files.Head(ctx, newLease.Key); !errors.Is(err, storage.ErrNotFound) {
+		t.Fatalf("lease state was written to the payload store: %v", err)
 	}
 }
 
@@ -118,7 +104,7 @@ func TestEmptySQLiteStateCanRestart(t *testing.T) {
 	ctx := context.Background()
 	cfg := config.Config{
 		StorageBackend: "filesystem", FilesystemRoot: t.TempDir(),
-		State: config.StateStorage{Backend: "sqlite", Bootstrap: "fresh", SQLitePath: filepath.Join(t.TempDir(), "state.db")},
+		State: config.StateStorage{Backend: "sqlite", SQLitePath: filepath.Join(t.TempDir(), "state.db")},
 	}
 	for range 2 {
 		store, err := openServiceStore(ctx, cfg)
@@ -139,11 +125,43 @@ func TestEmptySQLiteStateCanRestart(t *testing.T) {
 	}
 }
 
+func TestEphemeralSQLiteCanBeReplacedWithPersistentPayload(t *testing.T) {
+	ctx := t.Context()
+	cfg := config.Config{
+		StorageBackend: "filesystem", FilesystemRoot: t.TempDir(),
+		State: config.StateStorage{
+			Backend: "sqlite", SQLitePath: filepath.Join(t.TempDir(), "state.db"), EphemeralBackendStorage: true,
+		},
+	}
+	first, err := openServiceStore(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+	const payloadKey = "cache/objects/example/data"
+	entry, err := first.Put(ctx, payloadKey, strings.NewReader("payload"), 7, storage.PutOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	cfg.State.SQLitePath = filepath.Join(t.TempDir(), "replacement.db")
+	second, err := openServiceStore(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer second.Close()
+	if got, err := second.Head(ctx, payloadKey); err != nil || got.Version != entry.Version {
+		t.Fatalf("persistent payload after state replacement = %v, %v", got, err)
+	}
+}
+
 func TestFreshStateResumesAfterWritingBindingBeforeActivation(t *testing.T) {
 	ctx := t.Context()
 	cfg := config.Config{
 		StorageBackend: "filesystem", FilesystemRoot: t.TempDir(),
-		State: config.StateStorage{Backend: "sqlite", Bootstrap: "fresh", SQLitePath: filepath.Join(t.TempDir(), "state.db")},
+		State: config.StateStorage{Backend: "sqlite", SQLitePath: filepath.Join(t.TempDir(), "state.db")},
 	}
 	state, err := openStateDatabase(ctx, cfg.State)
 	if err != nil {
@@ -154,7 +172,7 @@ func TestFreshStateResumesAfterWritingBindingBeforeActivation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	payload, err := openObjectStore(ctx, cfg, false)
+	payload, err := openObjectStore(ctx, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +196,7 @@ func TestDatabaseProbeMarksServiceUnreadyWhenStateIsUnavailable(t *testing.T) {
 	ctx := t.Context()
 	cfg := config.Config{
 		StorageBackend: "filesystem", FilesystemRoot: t.TempDir(),
-		State: config.StateStorage{Backend: "sqlite", Bootstrap: "fresh", SQLitePath: filepath.Join(t.TempDir(), "state.db")},
+		State: config.StateStorage{Backend: "sqlite", SQLitePath: filepath.Join(t.TempDir(), "state.db")},
 	}
 	store, err := openServiceStore(ctx, cfg)
 	if err != nil {

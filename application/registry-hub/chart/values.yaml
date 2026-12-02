@@ -14,7 +14,7 @@ backend:
   image:
     registry: ghcr.io
     repository: ben-wangz/k8s-at-home-registry-hub-backend
-    tag: 0.2.35
+    tag: 0.2.36
     digest: ""
     pullPolicy: IfNotPresent
   serviceAccount:
@@ -99,7 +99,8 @@ backend:
   persistence:
     enabled: true
     existingClaim: ""
-    storageClassName: ""
+    storageClass: ""
+    annotations: {}
     accessModes:
       - ReadWriteOnce
     size: 20Gi
@@ -129,8 +130,10 @@ registry:
   storage:
     type: filesystem
     filesystem:
+      enabled: true
       existingClaim: ""
-      storageClassName: ""
+      storageClass: ""
+      annotations: {}
       accessModes:
         - ReadWriteOnce
       size: 100Gi
@@ -159,16 +162,18 @@ storage:
   backend: filesystem
   filesystemRoot: /var/lib/registry-hub
   state:
-    backend: legacy
-    bootstrap: imported
+    backend: sqlite
     postgres:
       dsnSecret: ""
       dsnKey: dsn
       maxConnections: 10
     sqlite:
+      enabled: true
       existingClaim: ""
+      storageClass: ""
+      accessModes:
+        - ReadWriteOnce
       size: 10Gi
-      storageClassName: ""
   s3:
     endpoint: ""
     region: us-east-1
@@ -187,6 +192,17 @@ storage:
     replayMaxMemoryBytes: 67108864
     replayMaxDiskBytes: 214748364800
     replayDirectory: /var/run/registry-hub/s3-replay
+
+postgresql:
+  enabled: false
+  architecture: standalone
+  auth:
+    username: registry_hub
+    database: registry_hub
+  primary:
+    persistence:
+      enabled: true
+      size: 10Gi
 
 gc:
   enabled: false

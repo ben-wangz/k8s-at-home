@@ -175,28 +175,15 @@ helm upgrade "$RELEASE" "$REPO_ROOT/application/registry-hub/chart" \
 
 The values file must include every required customization, including the intended backend image. Check Pod readiness, task recovery, and GC state after the upgrade. An internal TLS or authentication change must update both sides consistently. Changing storage mode or bucket does not migrate existing data.
 
-## State database migration
-
-1. Prepare an empty dedicated PostgreSQL database or SQLite volume and set `storage.state.bootstrap: imported`. Keep the same object storage configuration and namespace. Check that the new binary and existing Distribution storage are available for the maintenance window.
-2. Pause incoming requests, resolve active GC runs, and stop the Registry Hub backend. Back up the legacy state, payload store, and Distribution content from the same stopped boundary.
-3. Run one importer with the backend's environment and volume mounts, including its legacy object storage configuration and the destination database configuration. Mount the legacy filesystem source read-only where possible. For S3, give the migration process list and read access to the legacy prefix.
-
-   ```sh
-   /registry-hub migrate-state --offline --timeout=2h
-   ```
-
-   The command copies metadata in key order, preserves object versions and timestamps, and validates the destination against an independent source pass. A failed import leaves the destination inactive. Rerun the command with the same source kept offline and destination configuration. Existing rows must match the source exactly. A mismatch requires investigating the source or starting with a new destination database. State records above 64 MiB stop the import.
-
-4. Start the candidate against the verified database. Check readiness, existing tasks and diagnostics, continued lease fencing, and artifact readback before reopening traffic. Keep the old state during the rollback window and while workers may still use pre-cutover S3 continuation tokens. Use database backups from the cutover onwards.
-5. Before the candidate starts mutating persisted data, rollback can use the stopped legacy installation. Once state or artifacts have changed, restore a coordinated backup or use a backend that understands the database. Reopening an older database or object-store snapshot by itself can resurrect completed jobs and stale ownership.
+An installation that used object storage or filesystem files for backend state requires a fresh deployment with an empty payload namespace and a dedicated state database.
 
 ## Backup and restore
 
 Back up the following as a consistent set, with writers stopped and no active GC executor:
 
 - Distribution content: its PVC or S3 bucket and root directory.
-- Backend payloads: its PVC or S3 prefix, including cache bodies, staging bodies, download chunks and the database binding object for installations initialized with `fresh`.
-- Backend state: the legacy payload store, a PostgreSQL backup, or the SQLite directory with its WAL state. Take SQLite file backups with the backend stopped.
+- Backend payloads: its PVC or S3 prefix, including cache bodies, staging bodies, download chunks and the database binding object.
+- Backend state: a PostgreSQL backup or the SQLite directory with its WAL state. Take SQLite file backups with the backend stopped.
 - Generated and external Secrets, initialization record ConfigMaps, reviewed Helm values, and image references.
 
 Find generated resources by their instance label:

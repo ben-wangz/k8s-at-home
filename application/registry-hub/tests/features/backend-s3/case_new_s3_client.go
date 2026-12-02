@@ -102,87 +102,54 @@ func solidifiedTask(task map[string]any, taskID, digest string) bool {
 }
 
 func compareObjectSnapshots(before, after map[string]string, reclaimableCacheDataKeys ...string) error {
-	return compareObjectSnapshotsWithPolicy(before, after, "", nil, reclaimableCacheDataKeys...)
-}
-
-func compareObjectSnapshotsAfterTerminalDemandCleanup(before, after map[string]string, rootTaskID string, intentIDs []string, reclaimableCacheDataKeys ...string) error {
-	return compareObjectSnapshotsWithPolicy(before, after, rootTaskID, intentIDs, reclaimableCacheDataKeys...)
-}
-
-func compareObjectSnapshotsWithPolicy(before, after map[string]string, rootTaskID string, intentIDs []string, reclaimableCacheDataKeys ...string) error {
-	reclaimedCachePrefixes := make([]string, 0, len(reclaimableCacheDataKeys))
-	for _, dataKey := range reclaimableCacheDataKeys {
-		prefix, ok := reclaimableCacheIdentityPrefix(dataKey)
+	reclaimed := make([]string, 0, len(reclaimableCacheDataKeys))
+	for _, key := range reclaimableCacheDataKeys {
+		prefix, ok := reclaimableCacheIdentityPrefix(key)
 		if !ok {
-			return fmt.Errorf("invalid reclaimable cache data key %q", dataKey)
+			return fmt.Errorf("invalid reclaimable cache data key %q", key)
 		}
 		if !hasObjectWithPrefix(after, prefix) {
-			reclaimedCachePrefixes = append(reclaimedCachePrefixes, prefix)
+			reclaimed = append(reclaimed, prefix)
 		}
 	}
-	terminalOwnerPrefixes := terminalDemandOwnerPrefixes(rootTaskID, intentIDs)
 	for key, value := range before {
-		if transientBackendObject(key) || hasPrefix(key, reclaimedCachePrefixes) {
+		if !isCacheBodyKey(key) {
 			continue
 		}
-		current, exists := after[key]
-		if !exists {
-			if hasPrefix(key, terminalOwnerPrefixes) {
-				continue
-			}
-			return fmt.Errorf("backend S3 object %s disappeared across restart", key)
+		if after[key] != value && !hasPrefix(key, reclaimed) {
+			return fmt.Errorf("cache body %s disappeared or changed across restart", key)
 		}
-		if current != value && !mutableBackendObject(key) && !mutableUnpublishedAssociation(key, before) && !mutableUnpublishedAssembly(key, before) {
-			return fmt.Errorf("backend S3 object %s changed across restart", key)
-		}
+	}
+	if after[backendS3Prefix+"/system/state-database-binding"] != before[backendS3Prefix+"/system/state-database-binding"] {
+		return fmt.Errorf("database binding changed across restart")
 	}
 	return nil
 }
 
-func terminalDemandOwnerPrefixes(rootTaskID string, intentIDs []string) []string {
-	prefixes := make([]string, 0, len(intentIDs)+1)
-	if rootTaskID != "" {
-		prefixes = append(prefixes, backendS3Prefix+"/solidification/blobs/root-owners/"+rootTaskID+"/")
-	}
-	for _, intentID := range intentIDs {
-		if intentID != "" {
-			prefixes = append(prefixes, backendS3Prefix+"/solidification/blobs/owners/"+intentID+"/")
-		}
-	}
-	return prefixes
+func isCacheBodyKey(key string) bool {
+	_, ok := reclaimableCacheIdentityPrefix(key)
+	return ok
 }
 
-func rootDependencyIntentIDs(ctx context.Context, environment testkit.CaseContext, rootTaskID string) ([]string, error) {
-	response, err := support.AdminRequest(ctx, environment, http.MethodGet,
-		"/api/v1/tasks/"+url.PathEscape(rootTaskID)+"/dependencies?limit=32", nil, nil)
-	if err != nil {
-		return nil, err
+func verifyPayloadObjects(objects map[string]string) error {
+	binding := backendS3Prefix + "/system/state-database-binding"
+	if _, ok := objects[binding]; !ok {
+		return fmt.Errorf("database binding is absent from the payload namespace")
 	}
-	if response.StatusCode != http.StatusOK {
-		response.Body.Close()
-		return nil, fmt.Errorf("root task dependencies returned %s", response.Status)
-	}
-	var page struct {
-		Items []struct {
-			IntentID string `json:"intentID"`
-		} `json:"items"`
-	}
-	if _, err := support.DecodeJSON(response, 4<<20, &page); err != nil {
-		return nil, err
-	}
-	ids := make([]string, 0, len(page.Items))
-	seen := make(map[string]bool, len(page.Items))
-	for _, item := range page.Items {
-		if item.IntentID != "" && !seen[item.IntentID] {
-			seen[item.IntentID] = true
-			ids = append(ids, item.IntentID)
+	for key := range objects {
+		if key == binding || isCacheBodyKey(key) {
+			continue
 		}
+		parts := strings.Split(strings.TrimPrefix(key, backendS3Prefix+"/"), "/")
+		if len(parts) == 5 && parts[0] == "cache" && parts[1] == "objects" && parts[3] == "staging" {
+			continue
+		}
+		if len(parts) == 7 && parts[0] == "downloads" && parts[1] == "v1" && parts[3] == "sessions" && parts[5] == "chunks" {
+			continue
+		}
+		return fmt.Errorf("unexpected state or object key in S3 payload namespace: %s", key)
 	}
-	sort.Strings(ids)
-	if len(ids) == 0 {
-		return nil, fmt.Errorf("solidified root task %s has no dependency intent IDs", rootTaskID)
-	}
-	return ids, nil
+	return nil
 }
 
 func reclaimableCacheIdentityPrefix(dataKey string) (string, bool) {

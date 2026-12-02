@@ -28,22 +28,33 @@ kubectl -n "$NAMESPACE" get jobs,pods,pvc \
   -l "app.kubernetes.io/instance=${RELEASE}"
 ```
 
-The initialization Job must complete, both Pods must be Ready, and both PVCs must be Bound. Set `global.storageClass` to select one StorageClass for both claims, `global.defaultStorageClass` as a fallback, or each claim's `storageClassName` individually. Use `-` to leave `storageClassName` empty. Service names use the Bitnami common fullname helper; `fullnameOverride` or `nameOverride` changes the generated base name. Use Service DNS or ClusterIP directly when your network can reach it.
+The initialization Job must complete, both Pods must be Ready, and the default backend, state, and Distribution PVCs must be Bound. They use the cluster default StorageClass. Set `global.storageClass` to override all claims, `global.defaultStorageClass` as a fallback, or each claim's `storageClass` individually. A value of `-` renders an explicit empty `storageClassName`. Service names use the Bitnami common fullname helper. `fullnameOverride` or `nameOverride` changes the generated base name. Use Service DNS or ClusterIP directly when your network can reach it.
+
+| Volume | Switch to `emptyDir` | Default PVC |
+| --- | --- | --- |
+| Backend filesystem payloads | `backend.persistence.enabled: false` | 20 GiB |
+| SQLite state | `storage.state.sqlite.enabled: false` | 10 GiB |
+| Distribution filesystem storage | `registry.storage.filesystem.enabled: false` | 100 GiB |
+
+Each volume supports `existingClaim`, `storageClass`, `accessModes`, and `size` when enabled. An `emptyDir` survives container restarts within the Pod and loses its contents when Kubernetes replaces the Pod. The database binding object is used when both backend payloads and state persist. Filesystem Distribution GC requires a PVC shared with its separate GC Job.
+
+Use `backend.persistence.annotations` and `registry.storage.filesystem.annotations` to set annotations on the chart-managed filesystem PVCs. Retain the backend payload claim alongside the SQLite claim when preserving a release's state across Helm uninstall. Retain the Distribution claim to preserve its local OCI content.
 
 ## Database-backed state
 
-`storage.backend` selects filesystem or S3 for cache bodies and download chunks. Set `storage.state.backend` to `postgres` or `sqlite` to put leases, jobs, checkpoints, cache metadata, diagnostics, and other Registry Hub state in a database. The default `legacy` mode stores both state and payloads in `storage.backend`. Distribution has its own storage configuration under `registry.storage`.
+`storage.backend` selects filesystem or S3 for cache bodies and download chunks. `storage.state.backend` defaults to `sqlite` and also supports `postgres` for leases, jobs, checkpoints, cache metadata, diagnostics, and other Registry Hub state. Distribution has its own storage configuration under `registry.storage`.
 
-For PostgreSQL, create a dedicated database or schema and supply a Secret containing the DSN. Set `storage.state.postgres.dsnSecret` to its name and `dsnKey` to the Secret key, which defaults to `dsn`. Configure TLS verification in the DSN. `maxConnections` defaults to 10 and accepts 1 through 128. For SQLite, the chart provisions a dedicated 10 GiB ReadWriteOnce claim, or mounts `storage.state.sqlite.existingClaim`. Use a local filesystem with SQLite file-locking support. The chart mounts it at `/var/lib/registry-hub-state`.
+For bundled PostgreSQL, set `storage.state.backend: postgres` and `postgresql.enabled: true`. The Bitnami dependency creates its Service, a dedicated application database and user, and a 10 GiB primary PVC by default. The backend reads the password from the same Secret as the database. Configure the subchart through `postgresql` values.
 
-Keep one running Registry Hub backend per installation. Use `storage.state.bootstrap: fresh` for a new installation with an empty payload namespace. Keep the binding object `system/state-database-binding` with the payload namespace. It ties subsequent starts to the initialized database and prevents an empty replacement database from starting after state loss. Use the default `imported` mode for existing installations and follow the [offline migration procedure](operations.md#state-database-migration). A database row can store up to 64 MiB of state.
+For external PostgreSQL, select `storage.state.backend: postgres`, leave `postgresql.enabled: false`, and supply a DSN Secret through `storage.state.postgres.dsnSecret` and `dsnKey`. The key defaults to `dsn`. Configure TLS verification in the DSN. `maxConnections` defaults to 10 and accepts 1 through 128. For SQLite, use a filesystem with SQLite file-locking support. The chart mounts the state directory at `/var/lib/registry-hub-state`.
+
+Keep one running Registry Hub backend per installation. For persistent backend storage, first startup initializes the database against an empty payload namespace. Preserve its binding object `system/state-database-binding` and database together across restarts and restores. A database row can store up to 64 MiB of state.
 
 The SQLite claim created by the chart is kept by Helm on mode changes, rollback, and uninstall. Use the retained claim when restoring the SQLite configuration. Database modes check database conditional writes and perform a single small payload listing at startup and during normal readiness probes.
 
 | Standalone environment variable | Default |
 | --- | --- |
-| `REGISTRY_HUB_STATE_BACKEND` | `legacy` |
-| `REGISTRY_HUB_STATE_BOOTSTRAP` | `imported` |
+| `REGISTRY_HUB_STATE_BACKEND` | `sqlite` |
 | `REGISTRY_HUB_STATE_POSTGRES_DSN` | Required for PostgreSQL |
 | `REGISTRY_HUB_STATE_POSTGRES_MAX_CONNECTIONS` | `10` |
 | `REGISTRY_HUB_STATE_SQLITE_PATH` | `/var/lib/registry-hub-state/state.db` |
@@ -61,7 +72,7 @@ Files containing `__RUN_*__` values need real endpoint, bucket, and Secret names
 | Upstream proxy | [upstream-auth-transport/config.yaml](../tests/features/upstream-auth-transport/config.yaml) | A Secret supplied through `backend.extraEnvFrom` provides `REGISTRY_HUB_PROXY_CONFIG` or standard proxy environment variables. |
 | Upstream Blob downloads | [minimal/config.yaml](../tests/features/minimal/config.yaml) | Resumable downloads are enabled by default. Optional transfer, interrupted-transfer salvage, and partial-storage limits use `backend.extraEnvVars`; see [Operations](operations.md#upstream-blob-downloads). |
 | Multi-stage solidification | [minimal/config.yaml](../tests/features/minimal/config.yaml) | `backend.solidification` bounds active root demands, blob intents, protection sessions, protected cache inputs, and unanchored Distribution bytes. |
-| Backend S3 | [backend-s3/config.yaml](../tests/features/backend-s3/config.yaml) | `storage.backend: s3` stores backend payloads in S3. Legacy state mode also stores metadata there. Set the endpoint, bucket, prefix, and credentials Secret. The test uses HTTP and small multipart thresholds. |
+| Backend S3 | [backend-s3/config.yaml](../tests/features/backend-s3/config.yaml) | `storage.backend: s3` stores backend payloads in S3. Set the endpoint, bucket, prefix, and credentials Secret. The test uses HTTP and small multipart thresholds. |
 | Distribution S3 | [registry-s3/config.yaml](../tests/features/registry-s3/config.yaml) | `registry.storage.type: s3` stores Registry content in S3. Set the bucket, endpoint, credentials Secret, and CA Secret when using a private CA. |
 | Storage redirect | [storage-redirect/config.yaml](../tests/features/storage-redirect/config.yaml) | `registry.redirect.enabled` enables Distribution redirects. `allowedEndpoints` must list trusted storage origins; the backend follows them internally. The test's S3 settings supply its storage fixture. |
 | Referrers fallback | [referrers-fallback/config.yaml](../tests/features/referrers-fallback/config.yaml) | The test pins Distribution 2.8.3 by digest to exercise automatic fallback when native Referrers is unavailable. Replace its cluster-specific image repository with a reachable reference to the same image. |

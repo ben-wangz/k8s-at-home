@@ -3,10 +3,12 @@ package splitstore
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"registry-hub/internal/storage"
 	"registry-hub/internal/storage/dbstate"
@@ -24,7 +26,7 @@ func TestFilteredMixedPageReturnsProgress(t *testing.T) {
 		t.Fatal(err)
 	}
 	payload := &listingStore{Store: files}
-	store := New(state, payload, true)
+	store := New(state, payload)
 	defer store.Close()
 	for i := range 160 {
 		key := fmt.Sprintf("background/v1/retired/%04d.json", i)
@@ -82,7 +84,7 @@ func TestEmptyPayloadPageCarriesBothCursors(t *testing.T) {
 		t.Fatal(err)
 	}
 	payload := &pagedPayloadStore{}
-	store := New(state, payload, false)
+	store := New(state, payload)
 	entries, token, err := store.ListMetadata(ctx, "", tokenPrefix+after, 1)
 	if err != nil || len(entries) != 0 || token == "" || payload.calls != 1 {
 		t.Fatalf("empty physical page = %+v, %q, %v, requests %d", entries, token, err, payload.calls)
@@ -119,7 +121,7 @@ func TestSplitStoreRoutesMetadataAndMergesPayload(t *testing.T) {
 		t.Fatal(err)
 	}
 	objects := &listingStore{Store: files}
-	store := New(database, objects, true)
+	store := New(database, objects)
 	defer store.Close()
 	prefix := "cache/objects/"
 	for _, key := range []string{"a/data", "b/data", "b/staging/part", "c/representations/r.json", "d/data"} {
@@ -138,8 +140,6 @@ func TestSplitStoreRoutesMetadataAndMergesPayload(t *testing.T) {
 		t.Fatalf("metadata listings used payload store %d times", objects.calls)
 	}
 	assertKeys(t, ctx, store, prefix, "", []string{"a/data", "b/data", "b/staging/part", "c/representations/r.json", "d/data"})
-	assertKeys(t, ctx, store, prefix, "opaque-"+prefix+"b/metadata.json", []string{"b/staging/part", "c/representations/r.json", "d/data"})
-	assertKeys(t, ctx, store, prefix, "opaque-"+prefix+"a/data", []string{"b/data", "b/staging/part", "c/representations/r.json", "d/data"})
 	entries, _, err := store.List(ctx, prefix+"b/data", "", 1)
 	if err != nil || len(entries) != 1 || entries[0].Version == "" {
 		t.Fatalf("payload listing lost its conditional version: %v, %v", entries, err)
@@ -152,6 +152,37 @@ func TestSplitStoreRoutesMetadataAndMergesPayload(t *testing.T) {
 	}
 	if _, err := files.Head(ctx, prefix+"c/representations/r.json"); err != storage.ErrNotFound {
 		t.Fatalf("new state in payload root: %v", err)
+	}
+}
+
+func TestCleanupOrphansDelegatesToPayload(t *testing.T) {
+	ctx := t.Context()
+	state, err := dbstate.Open(ctx, "sqlite", filepath.Join(t.TempDir(), "state.db"), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payloadRoot := t.TempDir()
+	files, err := filesystem.New(payloadRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := New(state, files)
+	defer store.Close()
+	orphan := filepath.Join(payloadRoot, ".staging-orphan")
+	if err := os.WriteFile(orphan, []byte("abandoned"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes(orphan, old, old); err != nil {
+		t.Fatal(err)
+	}
+
+	removed, err := store.CleanupOrphans(ctx, time.Hour, 10)
+	if err != nil || removed != 1 {
+		t.Fatalf("removed=%d err=%v", removed, err)
+	}
+	if _, err := os.Stat(orphan); !os.IsNotExist(err) {
+		t.Fatalf("orphan file still exists: %v", err)
 	}
 }
 

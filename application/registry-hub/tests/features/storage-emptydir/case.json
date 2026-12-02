@@ -1,0 +1,13 @@
+{
+  "id": "feature-storage-emptydir",
+  "description": "Verify fully ephemeral filesystem and SQLite storage in an isolated release.",
+  "dependsOn": ["installation"],
+  "timeoutSeconds": 720,
+  "preconditions": ["The isolated release has the three data PVCs disabled."],
+  "assertions": [
+    "All three data volumes are emptyDir and the release owns no PVCs.",
+    "The backend and Distribution recover after their Pods are replaced."
+  ],
+  "outputs": ["Storage type and successful restart evidence."],
+  "requirements": ["docs/configuration.md", "docs/operations.md"]
+}

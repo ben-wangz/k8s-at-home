@@ -104,13 +104,15 @@ func Run(ctx context.Context, environment testkit.CaseContext) error {
 	if err != nil {
 		return err
 	}
-	if _, err := testkit.Command(ctx, "kubectl", "-n", environment.Namespace, "rollout", "restart", "deployment/"+environment.Fullname+"-registry"); err != nil {
-		return err
-	}
-	if _, err := testkit.Command(ctx, "kubectl", "-n", environment.Namespace, "rollout", "status", "deployment/"+environment.Fullname+"-registry", "--timeout=5m"); err != nil {
+	if err := testkit.RestartDeployment(ctx, environment.Namespace, environment.Fullname+"-registry"); err != nil {
 		return err
 	}
 	registry = support.NewRegistryClient(environment)
+	if err := testkit.RunPhase(environment, "registry-restart-readiness", func() error {
+		return waitForRestartedRegistry(ctx, registry, repository, "s3-roundtrip", manifestDigest)
+	}); err != nil {
+		return err
+	}
 	if err := verifyArtifact(ctx, registry, repository, "s3-roundtrip", manifest, manifestDigest, largeBlob, largeBlobDigest); err != nil {
 		logs, logErr := testkit.Command(ctx, "kubectl", "-n", environment.Namespace, "logs", "deployment/"+environment.Fullname, "-c", "backend", "--tail=50")
 		return fmt.Errorf("artifact read after Registry restart failed: %w; backend log error: %v; backend logs: %s", err, logErr, logs.Stdout)

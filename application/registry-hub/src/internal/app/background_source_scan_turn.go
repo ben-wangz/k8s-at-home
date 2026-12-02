@@ -25,6 +25,12 @@ func (s *Service) runSourceScanTurn(ctx context.Context, holder lease.Lease, kin
 	guarded := inventory.WithWriteGuard(unit, func(check context.Context) error {
 		return lease.NewManager(s.store).Validate(check, holder)
 	})
+	if kind == "task_reconciliation" {
+		s.reconcileQueuedProtectionWaits(guarded, time.Now())
+		if time.Now().Before(p.NextRound) {
+			return nil
+		}
+	}
 	if kind == "diagnostic_retention_events" && p.EventRoundEndDate == "" {
 		if err := s.initializeDiagnosticEventRound(guarded, prefix, p, time.Now().UTC()); err != nil {
 			s.backgroundEvent(kind, "partition_read_failed", err)

@@ -1,6 +1,44 @@
 package registrys3
 
-import "testing"
+import (
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+
+	"github.com/ben-wangz/registry-hub-tests/features/minimal/cases/support"
+)
+
+func TestRegistryRestartReadinessRetriesGatewayErrors(t *testing.T) {
+	const digest = "sha256:manifest"
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch calls.Add(1) {
+		case 1:
+			w.WriteHeader(http.StatusBadGateway)
+		default:
+			w.Header().Set("Docker-Content-Digest", digest)
+		}
+	}))
+	defer server.Close()
+	registry := &support.RegistryClient{Base: server.URL, Client: server.Client()}
+	if err := waitForRestartedRegistry(t.Context(), registry, "repo", "tag", digest); err != nil || calls.Load() != 2 {
+		t.Fatalf("registry probe = %v after %d requests, want success on second request", err, calls.Load())
+	}
+}
+
+func TestRegistryRestartReadinessRejectsMissingManifestImmediately(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer server.Close()
+	registry := &support.RegistryClient{Base: server.URL, Client: server.Client()}
+	if err := waitForRestartedRegistry(t.Context(), registry, "repo", "tag", "sha256:manifest"); err == nil || calls.Load() != 1 {
+		t.Fatalf("registry probe = %v after %d requests, want failure on first request", err, calls.Load())
+	}
+}
 
 func TestFindDistributionMultipartUploadRequiresCompleteTwoPartLifecycle(t *testing.T) {
 	logs := []byte("" +

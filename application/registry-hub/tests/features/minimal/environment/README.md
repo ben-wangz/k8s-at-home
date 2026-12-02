@@ -5,7 +5,7 @@ Tests use the existing develop namespace in the current Kubernetes context. They
 ## Prerequisites
 
 - The active kubeconfig context can access develop and has the namespace-scoped permissions required by the suite.
-- The cluster has a default StorageClass that dynamically provisions PVCs. The chart requests 20Gi for the backend and 100Gi for Distribution by default. Tests do not reduce these requests or create PVCs manually.
+- The cluster has a default StorageClass that dynamically provisions PVCs. The chart requests 20Gi for backend payloads, 10Gi for SQLite state, 100Gi for Distribution, and 10Gi for the optional bundled PostgreSQL dependency by default. Tests do not reduce these requests or create PVCs manually. The dedicated emptyDir scenario disables the three Registry Hub data PVCs and confirms that none are created.
 - Install Go 1.26, Helm, kubectl, and Podman. Podman must be able to log in to and push to container-registry.internal.home.geekcity.tech:32443. It must also allow a host-network container to access the workstation loopback address; the initializer-faults case uses this path to reach a local TLS API simulator. client-interop invokes the pinned ORAS CLI with go run oras.land/oras/cmd/oras@v1.2.3. The first run requires an available Go module proxy; the binary and dependencies are cached outside the repository.
 - The workstation can reach the internal registry, the mirror, and the Service ClusterIP assigned to this release. Tests access the Registry and admin API directly through the Service IP and do not start port-forward.
 - Cluster nodes can pull the backend, Distribution, NetworkPolicy probe, and VersityGW v1.8.0 images through the container-registry-mirror.internal.home.geekcity.tech:32443 prefix. VersityGW is pinned to manifest-list digest sha256:30292fc2eeacc67a36993b01f7a7a5e3361a19cced0e80c1d71cfa2a4b0a2499. If the probe image is unavailable, set REGISTRY_HUB_TEST_PROBE_IMAGE to a reachable immutable image reference. Registry credentials must already be configured for Podman and the cluster.
@@ -20,7 +20,7 @@ To reuse an already built digest image and skip the Podman command requirement:
 
     application/registry-hub/tests/features/minimal/environment/scripts/check.sh --no-build
 
-The prerequisite check is read-only and does not need access to cluster-scoped StorageClass or PV resources. The installation case verifies that both PVCs are dynamically provisioned with the default StorageClass when no class is specified, reach Bound, and records the StorageClass assigned by Kubernetes. The check does not create resources, change proxy routes, or modify cluster permissions. The installation case also verifies direct access to the Service ClusterIP after deployment.
+The prerequisite check is read-only and does not need access to cluster-scoped StorageClass or PV resources. The installation case verifies that the expected PVCs reach Bound and records the StorageClass assigned by Kubernetes. The installation case also verifies direct access to the Service ClusterIP after deployment.
 
 ## Build and Deploy Images
 
@@ -58,7 +58,7 @@ If a case fails, environment creation fails, or the process is interrupted, the 
     application/registry-hub/tests/features/minimal/run.sh run --id <id> --reuse --case <case-id>
     application/registry-hub/tests/features/minimal/environment/scripts/destroy.sh --id <id>
 
-After all selected cases and dependencies pass, the runner uninstalls the release, verifies resource UIDs, and removes this run's PVCs, initialization-generated Secrets/ConfigMaps, and registration. Manual destruction is repeatable. The runner refuses deletion if an object's identity or UID does not match. PV reclamation follows the default StorageClass reclaimPolicy; the runner does not delete cluster-scoped PVs.
+After all selected cases and dependencies pass, the runner uninstalls the release, verifies resource UIDs, and removes this run's PVCs, initialization-generated Secrets/ConfigMaps, and registration. Manual destruction is repeatable. The runner refuses deletion if an object's identity or UID does not match. PVCs created by the PostgreSQL StatefulSet are included in the run ownership set and removed during cleanup. PV reclamation follows the default StorageClass reclaimPolicy; the runner does not delete cluster-scoped PVs.
 
 Before starting a run, the runner destroys failed, interrupted, cleanup-failed, or abandoned in-progress registrations that have been inactive for at least 24 hours and have no valid lease. Activity includes lease renewal and explicit reuse. The requested run ID and intentionally created `environment-ready` environments are excluded. Older registrations fall back to their start time and last lease deadline. Expiry is rechecked while conditionally claiming ownership, so a concurrent renewal or reuse prevents destruction. Local reports and original failure details remain after expiry.
 

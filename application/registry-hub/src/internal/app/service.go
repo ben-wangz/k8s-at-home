@@ -55,6 +55,7 @@ type Service struct {
 	upstreamSlots           chan struct{}
 	solidificationSlots     chan struct{}
 	blobIntentEvents        chan tasks.BlobIdentity
+	protectionTaskWaits     protectionTaskWaits
 	cacheIntentRescan       atomic.Bool
 	solidificationMu        sync.Mutex
 	protectionRecoveryMu    sync.Mutex
@@ -104,16 +105,13 @@ type Service struct {
 func New(cfg config.Config, logger *slog.Logger) (*Service, error) {
 	cfg.Diagnostics = cfg.Diagnostics.WithDefaults()
 	serviceMetrics := newMetrics()
-	store, err := openServiceStore(context.Background(), cfg)
+	backendStore, err := openServiceStore(context.Background(), cfg)
 	if err != nil {
 		return nil, err
 	}
-	var payloadProbe func(context.Context) error
-	if payload, ok := store.(interface{ CheckPayload(context.Context) error }); ok {
-		payloadProbe = payload.CheckPayload
-	}
-	controlled := &recoveryStore{Store: store}
-	store = newObservedStore(controlled, serviceMetrics, logger)
+	payloadProbe := backendStore.CheckPayload
+	controlled := &recoveryStore{Store: backendStore}
+	var store storage.Store = newObservedStore(controlled, serviceMetrics, logger)
 	probeCtx, probeCancel := context.WithTimeout(context.Background(), 30*time.Second)
 	err = probeBackendStorage(probeCtx, context.Background(), store, payloadProbe)
 	probeCancel()

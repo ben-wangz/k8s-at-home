@@ -10,8 +10,8 @@ func TestFixtureSourcesExcludeTests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sources["seed.go"] == "" {
-		t.Fatal("compiled fixture does not include task seeding")
+	if _, exists := sources["seed.go"]; exists {
+		t.Fatal("upstream proxy fixture still includes the removed filesystem state seeder")
 	}
 	for name := range sources {
 		if strings.HasSuffix(name, "_test.go") {

@@ -9,9 +9,6 @@ storage:
     allowHTTP: true
     credentialsSecret: __RUN_BACKEND_S3_SECRET__
 backend:
-  diagnostics:
-    historyProjectionReadsEnabled: true
-    fullWorkReceiptCleanupEnabled: true
   registryInspection:
     config:
       backend: filesystem

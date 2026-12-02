@@ -16,7 +16,6 @@ var metadata embed.FS
 
 const backendS3SecretSuffix = "-external-backend-s3"
 const backendS3Prefix = "registry-hub-backend"
-const backendGCStateKey = backendS3Prefix + "/system/gc/state.json"
 
 func New() (testkit.Case, error) {
 	definition, raw, err := testkit.LoadDefinition(metadata, "feature-backend-s3")
@@ -54,14 +53,6 @@ func Run(ctx context.Context, environment testkit.CaseContext) error {
 	if err := rejectWrongCredentials(ctx, endpoint, bucket); err != nil {
 		return err
 	}
-	beforeObjects, err := listBackendObjects(ctx, client, bucket)
-	if err != nil {
-		return err
-	}
-	if len(beforeObjects) == 0 {
-		return fmt.Errorf("backend has not persisted any state objects to the configured S3 prefix")
-	}
-
 	upstream := environment.DependencyResults["upstream-persistence-fixture"]
 	fixtureLogs, err := testkit.Command(ctx, "kubectl", "-n", environment.Namespace, "logs", "pod/"+secretName, "-c", "versitygw")
 	if err != nil {
@@ -73,10 +64,6 @@ func Run(ctx context.Context, environment testkit.CaseContext) error {
 	taskID, err := support.DetailString(upstream, "solidifiedTaskID")
 	if err != nil {
 		return err
-	}
-	taskStateKey := backendS3Prefix + "/tasks/state/" + taskID + ".json"
-	if _, exists := beforeObjects[taskStateKey]; !exists {
-		return fmt.Errorf("solidified task state is missing from the S3 object snapshot")
 	}
 	manifestDigest, err := support.DetailString(upstream, "successfulManifestDigest")
 	if err != nil {
@@ -96,10 +83,6 @@ func Run(ctx context.Context, environment testkit.CaseContext) error {
 	}
 	if !solidifiedTask(taskBefore, taskID, manifestDigest) {
 		return fmt.Errorf("solidified task state is invalid before restart")
-	}
-	rootIntentIDs, err := rootDependencyIntentIDs(ctx, environment, taskID)
-	if err != nil {
-		return err
 	}
 	registry := support.NewRegistryClient(environment)
 	manifestBefore, headersBefore, err := support.ReadManifest(ctx, registry, repository, reference, support.OCIManifestMediaType)
@@ -122,8 +105,11 @@ func Run(ctx context.Context, environment testkit.CaseContext) error {
 	storedMultipartSize := testkit.Int(resumeEvidence["multipartObjectSize"])
 	multipartETag := testkit.String(resumeEvidence["multipartETag"])
 	multipartParts := testkit.Int(resumeEvidence["multipartParts"])
-	beforeObjects, err = listBackendObjects(ctx, client, bucket)
+	beforeObjects, err := listBackendObjects(ctx, client, bucket)
 	if err != nil {
+		return err
+	}
+	if err := verifyPayloadObjects(beforeObjects); err != nil {
 		return err
 	}
 	if err := testkit.WriteJSONAtomic(filepath.Join(environment.OutputDir, "before-restart-objects.json"), beforeObjects); err != nil {
@@ -156,18 +142,15 @@ func Run(ctx context.Context, environment testkit.CaseContext) error {
 	if err := testkit.WriteJSONAtomic(filepath.Join(environment.OutputDir, "after-restart-objects.json"), afterObjects); err != nil {
 		return err
 	}
-	if _, exists := afterObjects[taskStateKey]; !exists {
-		return fmt.Errorf("solidified task state is missing from S3 after backend restart")
-	}
-	if _, exists := afterObjects[backendGCStateKey]; !exists {
-		return fmt.Errorf("GC coordinator state is missing from S3 after backend restart")
+	if err := verifyPayloadObjects(afterObjects); err != nil {
+		return err
 	}
 	gcRecovery, err := verifyBackendS3GCRecovery(ctx, environment)
 	if err != nil {
 		return err
 	}
 	resumedBlobCacheKey := testkit.String(resumeEvidence["cacheObjectKey"])
-	if err := compareObjectSnapshotsAfterTerminalDemandCleanup(beforeObjects, afterObjects, taskID, rootIntentIDs, resumedBlobCacheKey); err != nil {
+	if err := compareObjectSnapshots(beforeObjects, afterObjects, resumedBlobCacheKey); err != nil {
 		return err
 	}
 	return support.WriteResult(environment, map[string]any{
@@ -179,11 +162,10 @@ func Run(ctx context.Context, environment testkit.CaseContext) error {
 		"s3ObjectCountBefore": len(beforeObjects), "s3ObjectCountAfter": len(afterObjects),
 		"s3ObjectKeysSHA256": snapshotDigest(afterObjects),
 		"taskID":             taskID, "taskStatus": testkit.String(taskAfter["status"]),
-		"terminalDemandIntentIDs": rootIntentIDs,
-		"backendS3HTTPMetrics":    metrics,
-		"gcRecovery":              gcRecovery,
-		"rootDigest":              manifestDigest,
-		"manifestDigestBefore":    support.Digest(manifestBefore), "manifestDigestAfter": support.Digest(manifestAfter),
+		"backendS3HTTPMetrics": metrics,
+		"gcRecovery":           gcRecovery,
+		"rootDigest":           manifestDigest,
+		"manifestDigestBefore": support.Digest(manifestBefore), "manifestDigestAfter": support.Digest(manifestAfter),
 		"downloadResume": resumeEvidence,
 	})
 }

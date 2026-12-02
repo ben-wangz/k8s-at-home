@@ -70,14 +70,17 @@ func (environment Environment) Check(ctx context.Context, needsPodman bool) (Pre
 	if _, err := testkit.Command(ctx, "kubectl", "get", "namespace", Namespace, "-o", "json"); err != nil {
 		return PreflightResult{}, fmt.Errorf("namespace %q is not readable: %w", Namespace, err)
 	}
-	for _, resource := range []string{"deployments", "services", "jobs", "persistentvolumeclaims", "secrets", "configmaps", "serviceaccounts", "roles", "rolebindings", "networkpolicies"} {
+	for _, resource := range releaseResources {
+		if resource == "pods" {
+			continue
+		}
 		for _, verb := range []string{"create", "get", "list", "watch", "patch", "delete"} {
 			if err := environment.requireCan(ctx, verb, resource); err != nil {
 				return PreflightResult{}, err
 			}
 		}
 	}
-	for _, permission := range [][2]string{{"create", "pods"}, {"delete", "pods"}, {"list", "pods"}, {"get", "pods"}, {"get", "pods/log"}, {"get", "endpoints"}, {"list", "endpoints"}, {"watch", "endpoints"}, {"get", "resourcequotas"}, {"get", "limitranges"}, {"update", "configmaps"}} {
+	for _, permission := range [][2]string{{"create", "pods"}, {"delete", "pods"}, {"list", "pods"}, {"get", "pods"}, {"watch", "pods"}, {"get", "pods/log"}, {"get", "endpoints"}, {"list", "endpoints"}, {"watch", "endpoints"}, {"get", "resourcequotas"}, {"get", "limitranges"}, {"update", "configmaps"}} {
 		if err := environment.requireCan(ctx, permission[0], permission[1]); err != nil {
 			return PreflightResult{}, err
 		}

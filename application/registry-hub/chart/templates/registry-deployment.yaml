@@ -140,8 +140,12 @@ spec:
         {{- end }}
         {{- if eq .Values.registry.storage.type "filesystem" }}
         - name: registry-data
+          {{- if .Values.registry.storage.filesystem.enabled }}
           persistentVolumeClaim:
             claimName: {{ default (printf "%s-registry" (include "registry-hub.fullname" .)) .Values.registry.storage.filesystem.existingClaim }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
         {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:

@@ -47,7 +47,7 @@ func Run(ctx context.Context, environment testkit.CaseContext) error {
 	if err := verifyInitializationJob(ctx, environment); err != nil {
 		return err
 	}
-	storageClass, err := verifyPVCs(ctx, environment)
+	storageClass, classes, err := verifyPVCs(ctx, environment)
 	if err != nil {
 		return err
 	}
@@ -59,7 +59,10 @@ func Run(ctx context.Context, environment testkit.CaseContext) error {
 	if err := testkit.ExpectStatus(response, clientStatus); err != nil {
 		return err
 	}
-	return writeResult(environment, map[string]any{"clientRegistryStatus": clientStatus, "defaultStorageClass": storageClass})
+	return writeResult(environment, map[string]any{
+		"clientRegistryStatus": clientStatus, "defaultStorageClass": storageClass,
+		"storageClasses": classes,
+	})
 }
 
 func expectedClientRegistryStatus(deployment map[string]any) int {
@@ -107,43 +110,56 @@ func verifyInitializationJob(ctx context.Context, environment testkit.CaseContex
 	return nil
 }
 
-func verifyPVCs(ctx context.Context, environment testkit.CaseContext) (string, error) {
+func verifyPVCs(ctx context.Context, environment testkit.CaseContext) (string, map[string]string, error) {
 	objects, err := testkit.KubectlList(ctx, environment.Namespace, "get", "persistentvolumeclaims", "-l", "app.kubernetes.io/instance="+environment.Release)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	valuesOutput, err := testkit.Command(ctx, "helm", "get", "values", environment.Release, "--namespace", environment.Namespace, "--all", "--output", "json")
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	var values map[string]any
 	if err := json.Unmarshal(valuesOutput.Stdout, &values); err != nil {
-		return "", err
+		return "", nil, err
 	}
 	expected, err := expectedPersistentClaims(values, environment.Fullname)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
-	var storageClass string
+	classes := make(map[string]string, len(expected))
+	var defaultStorageClass string
 	for _, object := range objects {
 		spec := testkit.Map(object.Raw["spec"])
 		requests := testkit.Map(spec["resources"])
 		storage := testkit.String(testkit.Map(requests["requests"])["storage"])
 		phase := testkit.String(testkit.Map(object.Raw["status"])["phase"])
 		class := testkit.String(spec["storageClassName"])
-		if expected[object.Name] == "" || storage != expected[object.Name] || phase != "Bound" || class == "" {
-			return "", fmt.Errorf("PVC %s does not match the default storage contract", object.Name)
+		want, ok := expected[object.Name]
+		if !ok || storage != want.Size || phase != "Bound" {
+			return "", nil, fmt.Errorf("PVC %s does not match the expected size or binding", object.Name)
 		}
-		if storageClass != "" && storageClass != class {
-			return "", fmt.Errorf("PVCs were assigned different StorageClasses")
+		if want.StorageClass == "" {
+			if class == "" || (defaultStorageClass != "" && defaultStorageClass != class) {
+				return "", nil, fmt.Errorf("PVC %s did not use the cluster default StorageClass", object.Name)
+			}
+			defaultStorageClass = class
+		} else {
+			configured := want.StorageClass
+			if configured == "-" {
+				configured = ""
+			}
+			if class != configured {
+				return "", nil, fmt.Errorf("PVC %s StorageClass %q differs from configured class %q", object.Name, class, configured)
+			}
 		}
-		storageClass = class
+		classes[object.Name] = class
 		delete(expected, object.Name)
 	}
 	if len(expected) != 0 {
-		return "", fmt.Errorf("expected PVCs for scenario %s were not created", environment.ScenarioID)
+		return "", nil, fmt.Errorf("expected PVCs for scenario %s were not created", environment.ScenarioID)
 	}
-	return storageClass, nil
+	return defaultStorageClass, classes, nil
 }
 
 func writeResult(environment testkit.CaseContext, details map[string]any) error {

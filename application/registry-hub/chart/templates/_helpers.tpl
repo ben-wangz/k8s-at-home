@@ -2,6 +2,11 @@
 {{- include "common.names.fullname" . -}}
 {{- end -}}
 
+{{- define "registry-hub.storageClass" -}}
+{{- $storageClass := default .persistence.storageClassName .persistence.storageClass -}}
+{{- include "common.storage.class" (dict "persistence" (dict "storageClass" $storageClass) "global" .global) -}}
+{{- end -}}
+
 {{- define "registry-hub.backendImage" -}}
 {{- include "common.images.image" (dict "imageRoot" .Values.backend.image "global" .Values.global "chart" .Chart) -}}
 {{- end -}}

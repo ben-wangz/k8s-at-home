@@ -4,7 +4,11 @@
   "dependsOn": ["registry-roundtrip"],
   "timeoutSeconds": 2700,
   "preconditions": ["The feature configuration is deployed and all declared dependencies have passed."],
-  "assertions": ["All case-specific behavior is verified by the declared checks."],
+  "assertions": [
+    "Repeated Helm upgrade and both Pod restarts preserve generated credentials and initialized state.",
+    "Release uninstall retains the SQLite, backend-payload, and Distribution PVC identities.",
+    "Reinstall completes a fresh initialization Job and the previously stored OCI manifest and blobs remain readable."
+  ],
   "outputs": ["Case result and declared check evidence."],
   "requirements": ["docs/security.md","docs/operations.md"]
 }

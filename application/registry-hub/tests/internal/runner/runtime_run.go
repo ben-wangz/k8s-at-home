@@ -43,7 +43,7 @@ func (runtime *Runtime) Run(ctx context.Context, options RunOptions) error {
 	if !options.CreateOnly {
 		for _, caseID := range plan.Order {
 			switch caseID {
-			case "initializer-faults", "client-interop", "podman-upstream-pull", "upstream-mirror", "upstream-persistence-fixture", "large-layer-performance", "feature-upstream-auth-transport", "feature-gc", "quota-convergence":
+			case "initializer-faults", "client-interop", "podman-upstream-pull", "upstream-mirror", "upstream-persistence-fixture", "large-layer-performance", "feature-upstream-auth-transport", "feature-gc", "quota-convergence", "feature-history-retention":
 				needsPodman = true
 			}
 		}

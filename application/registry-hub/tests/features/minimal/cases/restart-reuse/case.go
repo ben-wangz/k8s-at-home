@@ -6,11 +6,13 @@ import (
 	"embed"
 	"encoding/hex"
 	"fmt"
-	"github.com/ben-wangz/registry-hub-tests/features/minimal/cases/support"
-	"github.com/ben-wangz/registry-hub-tests/internal/testkit"
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/ben-wangz/registry-hub-tests/features/minimal/cases/support"
+	"github.com/ben-wangz/registry-hub-tests/internal/environment"
+	"github.com/ben-wangz/registry-hub-tests/internal/testkit"
 )
 
 //go:embed case.json
@@ -63,11 +65,7 @@ func Run(ctx context.Context, environment testkit.CaseContext) error {
 	if err != nil {
 		return err
 	}
-	if _, err := testkit.Command(ctx, "helm", "upgrade", "--install", environment.Release, environment.ChartDir,
-		"--namespace", environment.Namespace,
-		"--values", environment.BaseValues,
-		"--values", environment.ValuesFile,
-		"--wait", "--wait-for-jobs", "--timeout", "15m"); err != nil {
+	if err := installWithRetainedClaims(ctx, environment); err != nil {
 		return err
 	}
 	secondRender, err := renderChart(ctx, environment)
@@ -82,10 +80,7 @@ func Run(ctx context.Context, environment testkit.CaseContext) error {
 		return err
 	}
 	for _, deployment := range []string{environment.Fullname, environment.Fullname + "-registry"} {
-		if _, err := testkit.Command(ctx, "kubectl", "-n", environment.Namespace, "rollout", "restart", "deployment/"+deployment); err != nil {
-			return err
-		}
-		if _, err := testkit.Command(ctx, "kubectl", "-n", environment.Namespace, "rollout", "status", "deployment/"+deployment, "--timeout=5m"); err != nil {
+		if err := testkit.RestartDeployment(ctx, environment.Namespace, deployment); err != nil {
 			return err
 		}
 	}
@@ -110,6 +105,15 @@ func Run(ctx context.Context, environment testkit.CaseContext) error {
 	if err != nil {
 		return err
 	}
+	if reinstalledJobUID == recreatedJobUID {
+		return fmt.Errorf("reinstall reused the previous initialization Job")
+	}
+	if err := refreshClientURL(ctx, &environment); err != nil {
+		return err
+	}
+	if err := verifyStoredContent(ctx, environment, repository, manifestDigest, configDigest, layerDigest); err != nil {
+		return fmt.Errorf("read content after release reinstall: %w", err)
+	}
 	return support.WriteResult(environment, map[string]any{
 		"renderSHA256":         firstRender,
 		"initializationJobUID": map[string]string{"removed": removedJobUID, "recreated": recreatedJobUID, "reinstalled": reinstalledJobUID},
@@ -131,7 +135,20 @@ func Run(ctx context.Context, environment testkit.CaseContext) error {
 	})
 }
 
+func refreshClientURL(ctx context.Context, env *testkit.CaseContext) error {
+	service, err := (environment.Environment{}).Service(ctx, env.Fullname, "registry")
+	if err != nil {
+		return err
+	}
+	env.ClientURL = "http://" + service.Address
+	return support.WaitStorageHTTPStatus(ctx, env.ClientURL+"/v2/", http.StatusOK)
+}
+
 func uninstallAndReinstall(ctx context.Context, environment testkit.CaseContext, expected map[string]snapshot) (string, error) {
+	claims, err := retainedClaims(ctx, environment)
+	if err != nil {
+		return "", err
+	}
 	if _, err := testkit.Command(ctx, "helm", "uninstall", environment.Release, "--namespace", environment.Namespace, "--wait", "--timeout", "5m"); err != nil {
 		return "", err
 	}
@@ -142,11 +159,13 @@ func uninstallAndReinstall(ctx context.Context, environment testkit.CaseContext,
 	if !equalSnapshots(expected, afterUninstall) {
 		return "", fmt.Errorf("release uninstall removed or changed generated credentials or initialization records")
 	}
-	if _, err := testkit.Command(ctx, "helm", "upgrade", "--install", environment.Release, environment.ChartDir,
-		"--namespace", environment.Namespace,
-		"--values", environment.BaseValues,
-		"--values", environment.ValuesFile,
-		"--wait", "--wait-for-jobs", "--timeout", "15m"); err != nil {
+	if err := verifyRetainedClaims(ctx, environment, claims); err != nil {
+		return "", err
+	}
+	if err := installWithRetainedClaims(ctx, environment); err != nil {
+		return "", err
+	}
+	if err := verifyRetainedClaims(ctx, environment, claims); err != nil {
 		return "", err
 	}
 	for _, deployment := range []string{environment.Fullname, environment.Fullname + "-registry"} {

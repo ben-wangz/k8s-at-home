@@ -23,20 +23,12 @@ func (s *Store) ListMetadata(ctx context.Context, prefix, token string, limit in
 }
 
 func (s *Store) ListAfter(ctx context.Context, prefix, after string, limit int) ([]storage.Entry, error) {
-	return s.list(ctx, prefix, after, false, limit)
-}
-
-func (s *Store) ListFrom(ctx context.Context, prefix, from string, limit int) ([]storage.Entry, error) {
-	return s.list(ctx, prefix, from, true, limit)
-}
-
-func (s *Store) list(ctx context.Context, prefix, start string, inclusive bool, limit int) ([]storage.Entry, error) {
 	query := s.db.WithContext(ctx).Select(entryColumns).
 		Order(clause.OrderByColumn{Column: clause.Column{Name: "key"}}).Limit(limit)
-	if inclusive || start < prefix {
-		query = query.Where(clause.Gte{Column: "key", Value: []byte(max(prefix, start))})
-	} else if start != "" {
-		query = query.Where(clause.Gt{Column: "key", Value: []byte(start)})
+	if after < prefix {
+		query = query.Where(clause.Gte{Column: "key", Value: []byte(prefix)})
+	} else if after != "" {
+		query = query.Where(clause.Gt{Column: "key", Value: []byte(after)})
 	}
 	if upper := prefixUpperBound(prefix); upper != nil {
 		query = query.Where(clause.Lt{Column: "key", Value: upper})

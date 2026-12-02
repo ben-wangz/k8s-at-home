@@ -52,11 +52,11 @@ func Load() (Config, error) {
 	cfg.StorageBackend = strings.ToLower(value("REGISTRY_HUB_STORAGE_BACKEND", "filesystem"))
 	cfg.FilesystemRoot = value("REGISTRY_HUB_FILESYSTEM_ROOT", "/var/lib/registry-hub")
 	cfg.State = StateStorage{
-		Backend:                value("REGISTRY_HUB_STATE_BACKEND", "legacy"),
-		Bootstrap:              value("REGISTRY_HUB_STATE_BOOTSTRAP", "imported"),
-		PostgresDSN:            os.Getenv("REGISTRY_HUB_STATE_POSTGRES_DSN"),
-		PostgresMaxConnections: int(intValue("REGISTRY_HUB_STATE_POSTGRES_MAX_CONNECTIONS", 10)),
-		SQLitePath:             value("REGISTRY_HUB_STATE_SQLITE_PATH", "/var/lib/registry-hub-state/state.db"),
+		Backend:                 value("REGISTRY_HUB_STATE_BACKEND", "sqlite"),
+		PostgresDSN:             os.Getenv("REGISTRY_HUB_STATE_POSTGRES_DSN"),
+		PostgresMaxConnections:  int(intValue("REGISTRY_HUB_STATE_POSTGRES_MAX_CONNECTIONS", 10)),
+		SQLitePath:              value("REGISTRY_HUB_STATE_SQLITE_PATH", "/var/lib/registry-hub-state/state.db"),
+		EphemeralBackendStorage: boolValue("REGISTRY_HUB_STATE_EPHEMERAL_BACKEND_STORAGE"),
 	}
 	cfg.InternalToken = os.Getenv("REGISTRY_HUB_INTERNAL_TOKEN")
 	cfg.GCMode = strings.ToLower(value("REGISTRY_HUB_GC_MODE", "disabled"))

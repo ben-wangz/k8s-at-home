@@ -12,13 +12,12 @@ import (
 )
 
 type Store struct {
-	state        *dbstate.Store
-	payload      storage.Store
-	legacyTokens bool
+	state   *dbstate.Store
+	payload storage.Store
 }
 
-func New(state *dbstate.Store, payload storage.Store, legacyTokens bool) *Store {
-	return &Store{state: state, payload: payload, legacyTokens: legacyTokens}
+func New(state *dbstate.Store, payload storage.Store) *Store {
+	return &Store{state: state, payload: payload}
 }
 
 func (s *Store) CheckPayload(ctx context.Context) error {
@@ -138,6 +137,15 @@ func (s *Store) ReplayUsage() (int64, int64, int) {
 		return backend.ReplayUsage()
 	}
 	return 0, 0, 0
+}
+
+func (s *Store) CleanupOrphans(ctx context.Context, age time.Duration, limit int) (int, error) {
+	if cleaner, ok := s.payload.(interface {
+		CleanupOrphans(context.Context, time.Duration, int) (int, error)
+	}); ok {
+		return cleaner.CleanupOrphans(ctx, age, limit)
+	}
+	return 0, nil
 }
 
 func (s *Store) CleanupOrphansStep(ctx context.Context, age time.Duration, token string) (string, int, error) {

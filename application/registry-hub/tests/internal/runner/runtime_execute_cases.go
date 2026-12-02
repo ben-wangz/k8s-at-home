@@ -84,8 +84,8 @@ func (runtime *Runtime) executeCases(ctx context.Context, leaseErrors <-chan err
 		}
 		if err == nil && caseID == "installation" {
 			storageClass, ok := caseOutput.Details["defaultStorageClass"].(string)
-			if !ok || storageClass == "" {
-				err = fmt.Errorf("installation result did not report the dynamically assigned StorageClass")
+			if !ok {
+				err = fmt.Errorf("installation result omitted its storage evidence")
 			} else {
 				report.DefaultStorageClass = storageClass
 			}

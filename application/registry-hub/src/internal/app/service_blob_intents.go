@@ -76,14 +76,39 @@ func (s *Service) activateBlobIntent(ctx context.Context, intent tasks.BlobInten
 }
 
 func (s *Service) enqueueBlobIntent(ctx context.Context, intent tasks.BlobIntent) (tasks.Task, bool, error) {
+	if intent.ID == "" {
+		return tasks.Task{}, false, errors.New("blob intent ID is empty")
+	}
+	var task tasks.Task
+	var created bool
+	err := s.records.WithBlobDemandLock(ctx, intent.ID, func(ctx context.Context) error {
+		var err error
+		task, created, err = s.enqueueBlobIntentLocked(ctx, intent)
+		return err
+	})
+	return task, created, err
+}
+
+func (s *Service) enqueueBlobIntentLocked(ctx context.Context, intent tasks.BlobIntent) (tasks.Task, bool, error) {
 	current, err := s.records.GetBlobIntentByIdentity(ctx, intent.Identity)
 	if err != nil {
 		return tasks.Task{}, false, err
 	}
-	if current.State != tasks.IntentReady && current.State != tasks.IntentRetryWait && current.State != tasks.IntentWaitingQuota {
+	if current.ID != intent.ID || current.State != tasks.IntentReady && current.State != tasks.IntentRetryWait && current.State != tasks.IntentWaitingQuota {
 		return tasks.Task{}, false, storage.ErrConditionFailed
 	}
 	intent = current
+	existing, err := s.tasks.Get(ctx, intent.ID)
+	if err == nil {
+		if err := validateExistingBlobTask(existing, intent); err != nil {
+			return tasks.Task{}, false, err
+		}
+		if isTerminalTask(existing.Status) {
+			return tasks.Task{}, false, storage.ErrConditionFailed
+		}
+	} else if !errors.Is(err, storage.ErrNotFound) {
+		return tasks.Task{}, false, err
+	}
 	var session protectionSessionRecord
 	protected := false
 	if intent.ProtectionSessionID != "" {
@@ -156,4 +181,12 @@ func (s *Service) enqueueBlobIntent(ctx context.Context, intent tasks.BlobIntent
 		}
 	}
 	return task, created, nil
+}
+
+func validateExistingBlobTask(task tasks.Task, intent tasks.BlobIntent) error {
+	if task.Kind != tasks.BlobKind || task.Authority != intent.Identity.Authority || task.Repository != intent.Identity.Repository ||
+		task.BlobDigest != intent.Identity.Digest || task.BlobSize != intent.ActualSize || task.CacheVersion != intent.CacheVersion {
+		return errors.New("existing blob task conflicts with its intent")
+	}
+	return nil
 }

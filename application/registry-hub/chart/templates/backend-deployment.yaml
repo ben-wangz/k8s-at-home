@@ -1,9 +1,11 @@
-{{- if not (has .Values.storage.state.backend (list "legacy" "postgres" "sqlite")) }}
-{{- fail "storage.state.backend must be legacy, postgres or sqlite" }}
+{{- if not (has .Values.storage.state.backend (list "postgres" "sqlite")) }}
+{{- fail "storage.state.backend must be postgres or sqlite" }}
 {{- end }}
-{{- if and (ne .Values.storage.state.backend "legacy") (not (has .Values.storage.state.bootstrap (list "fresh" "imported"))) }}
-{{- fail "storage.state.bootstrap must be fresh or imported" }}
+{{- if and .Values.postgresql.enabled (ne .Values.storage.state.backend "postgres") }}
+{{- fail "postgresql.enabled requires storage.state.backend=postgres" }}
 {{- end }}
+{{- $ephemeralState := and (eq .Values.storage.state.backend "sqlite") (not .Values.storage.state.sqlite.enabled) }}
+{{- $ephemeralPayload := and (eq .Values.storage.backend "filesystem") (not .Values.backend.persistence.enabled) }}
 {{- if and .Values.backend.dnsPolicy (not (has .Values.backend.dnsPolicy (list "Default" "ClusterFirst" "None"))) }}
 {{- fail "backend.dnsPolicy must be Default, ClusterFirst, or None" }}
 {{- end }}
@@ -84,18 +86,37 @@ spec:
               value: {{ .Values.storage.backend | quote }}
             - name: REGISTRY_HUB_FILESYSTEM_ROOT
               value: {{ .Values.storage.filesystemRoot | quote }}
-            {{- if ne .Values.storage.state.backend "legacy" }}
             - name: REGISTRY_HUB_STATE_BACKEND
               value: {{ .Values.storage.state.backend | quote }}
-            - name: REGISTRY_HUB_STATE_BOOTSTRAP
-              value: {{ .Values.storage.state.bootstrap | quote }}
+            {{- if or $ephemeralState $ephemeralPayload }}
+            - name: REGISTRY_HUB_STATE_EPHEMERAL_BACKEND_STORAGE
+              value: "true"
             {{- end }}
             {{- if eq .Values.storage.state.backend "postgres" }}
+            {{- if .Values.postgresql.enabled }}
+            {{- $postgres := .Subcharts.postgresql }}
+            - name: PGHOST
+              value: {{ include "postgresql.v1.primary.fullname" $postgres | quote }}
+            - name: PGPORT
+              value: {{ include "postgresql.v1.service.port" $postgres | quote }}
+            - name: PGUSER
+              value: {{ required "postgresql.auth.username is required" (include "postgresql.v1.username" $postgres) | quote }}
+            - name: PGDATABASE
+              value: {{ required "postgresql.auth.database is required" (include "postgresql.v1.database" $postgres) | quote }}
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "postgresql.v1.secretName" $postgres | quote }}
+                  key: {{ include "postgresql.v1.userPasswordKey" $postgres | quote }}
+            - name: REGISTRY_HUB_STATE_POSTGRES_DSN
+              value: {{ ternary "sslmode=require" "sslmode=disable" $postgres.Values.tls.enabled | quote }}
+            {{- else }}
             - name: REGISTRY_HUB_STATE_POSTGRES_DSN
               valueFrom:
                 secretKeyRef:
                   name: {{ required "storage.state.postgres.dsnSecret is required" .Values.storage.state.postgres.dsnSecret | quote }}
                   key: {{ required "storage.state.postgres.dsnKey is required" .Values.storage.state.postgres.dsnKey | quote }}
+            {{- end }}
             - name: REGISTRY_HUB_STATE_POSTGRES_MAX_CONNECTIONS
               value: {{ .Values.storage.state.postgres.maxConnections | quote }}
             {{- end }}
@@ -315,7 +336,7 @@ spec:
             - name: s3-replay
               mountPath: {{ .Values.storage.s3.replayDirectory }}
             {{- end }}
-            {{- if and (eq .Values.storage.backend "filesystem") (or .Values.backend.persistence.enabled .Values.backend.persistence.existingClaim) }}
+            {{- if eq .Values.storage.backend "filesystem" }}
             - name: backend-data
               mountPath: {{ .Values.storage.filesystemRoot }}
             {{- end }}
@@ -338,8 +359,12 @@ spec:
           emptyDir: {}
         {{- if eq .Values.storage.state.backend "sqlite" }}
         - name: state-db
+          {{- if .Values.storage.state.sqlite.enabled }}
           persistentVolumeClaim:
             claimName: {{ default (printf "%s-state" (include "registry-hub.fullname" .)) .Values.storage.state.sqlite.existingClaim | quote }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
         {{- end }}
         {{- if eq .Values.storage.backend "s3" }}
         - name: s3-replay
@@ -349,10 +374,14 @@ spec:
         {{- if eq (include "registry-hub.needsInitialization" .) "true" }}
         {{- include "registry-hub.backendInitWaitVolumes" . | nindent 8 }}
         {{- end }}
-        {{- if and (eq .Values.storage.backend "filesystem") (or .Values.backend.persistence.enabled .Values.backend.persistence.existingClaim) }}
+        {{- if eq .Values.storage.backend "filesystem" }}
         - name: backend-data
+          {{- if .Values.backend.persistence.enabled }}
           persistentVolumeClaim:
             claimName: {{ default (printf "%s-backend" (include "registry-hub.fullname" .)) .Values.backend.persistence.existingClaim }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
         {{- end }}
         {{- if and (eq .Values.storage.backend "s3") .Values.storage.s3.caSecret }}
         - name: s3-ca

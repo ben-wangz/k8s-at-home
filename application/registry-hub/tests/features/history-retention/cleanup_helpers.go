@@ -4,13 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/ben-wangz/registry-hub-tests/features/minimal/cases/support"
-	"github.com/ben-wangz/registry-hub-tests/internal/testkit"
 	"net/http"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/ben-wangz/registry-hub-tests/features/minimal/cases/support"
+	"github.com/ben-wangz/registry-hub-tests/internal/statefixture"
+	"github.com/ben-wangz/registry-hub-tests/internal/testkit"
 )
+
+const rangeFixtureEvents = 38
 
 func readCleanupCredentials(ctx context.Context, environment testkit.CaseContext) (cleanupCredentials, error) {
 	_, data, err := support.GetSecret(ctx, environment.Namespace, environment.Release+"-external-history-admin")
@@ -77,14 +81,22 @@ func createPreview(ctx context.Context, environment testkit.CaseContext, credent
 }
 
 func exerciseRangeCleanup(ctx context.Context, environment testkit.CaseContext, operator, observer testkit.BasicCredential) (string, map[string]any, string, error) {
-	from := time.Now().UTC().Add(-24 * time.Hour).Truncate(time.Hour)
-	if err := seedRangeEvents(ctx, environment, from); err != nil {
+	image, err := statefixture.Build(ctx, environment)
+	if err != nil {
+		return "", nil, "", err
+	}
+	if err := waitForCurrentEventPartition(ctx); err != nil {
+		return "", nil, "", err
+	}
+	// The automatic event sweeper cannot seal the current UTC partition.
+	from := time.Now().UTC().Add(-150 * time.Second)
+	if err := statefixture.Run(ctx, environment, image, "seed-events", from.Format(time.RFC3339Nano)); err != nil {
 		return "", nil, "", err
 	}
 	rangeRequest, err := json.Marshal(map[string]string{
 		"category": "diagnostic_events",
 		"from":     from.Format(time.RFC3339Nano),
-		"to":       from.Add(time.Hour).Format(time.RFC3339Nano),
+		"to":       from.Add(rangeFixtureEvents * time.Nanosecond).Format(time.RFC3339Nano),
 	})
 	if err != nil {
 		return "", nil, "", err
@@ -137,15 +149,34 @@ func exerciseRangeCleanup(ctx context.Context, environment testkit.CaseContext, 
 			return "", nil, "", err
 		}
 		counts := testkit.Map(testkit.Map(completed["counts"])["diagnostic_events"])
-		settled := testkit.Int(counts["deleted"]) + testkit.Int(counts["missing"]) + testkit.Int(counts["unconfirmed"])
-		if settled != rangeFixtureEvents || testkit.Int(counts["failed"]) != 0 || testkit.Int(counts["skipped"]) != 0 {
+		if testkit.Int(counts["deleted"]) != rangeFixtureEvents || testkit.Int(counts["failed"]) != 0 || testkit.Int(counts["skipped"]) != 0 {
 			return "", nil, "", fmt.Errorf("range cleanup did not account for every seeded event: %v", completed)
 		}
-		if err := verifyRangeEventsRemoved(ctx, environment, from); err != nil {
+		if err := statefixture.Run(ctx, environment, image, "verify-events", from.Format(time.RFC3339Nano)); err != nil {
 			return "", nil, "", err
 		}
 	} else {
 		return "", nil, "", fmt.Errorf("range preview did not include the seeded events: %v", preview)
 	}
 	return previewID, preview, operationID, nil
+}
+
+func waitForCurrentEventPartition(ctx context.Context) error {
+	now := time.Now().UTC()
+	day := now.Truncate(24 * time.Hour)
+	if next := day.Add(24 * time.Hour); next.Sub(now) < 4*time.Minute {
+		day = next
+	}
+	partitionReady := day.Add(3 * time.Minute)
+	if !partitionReady.After(now) {
+		return nil
+	}
+	timer := time.NewTimer(time.Until(partitionReady))
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }

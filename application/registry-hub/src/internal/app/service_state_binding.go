@@ -14,24 +14,22 @@ import (
 
 const stateBindingKey = "system/state-database-binding"
 
-func bindFreshState(ctx context.Context, state *dbstate.Store, payload storage.Store, binding string, initialize bool) error {
+func bindStateDatabase(ctx context.Context, state *dbstate.Store, payload storage.Store, binding string, initialize bool) error {
 	witness, err := readStateBinding(ctx, payload)
 	if err != nil {
 		return err
 	}
 	if initialize && witness == "" {
-		if _, err := payload.Head(ctx, cursorKeyPath); err == nil {
-			return errors.New("existing legacy state requires migrate-state")
-		} else if !errors.Is(err, storage.ErrNotFound) {
-			return err
-		}
 		entries, next, err := storage.Scan(ctx, payload, "", "", 1)
 		if err != nil {
 			return err
 		}
 		if len(entries) != 0 || next != "" {
-			return errors.New("fresh state bootstrap requires an empty payload namespace")
+			return errors.New("state initialization requires an empty payload namespace")
 		}
+	}
+	if !initialize && witness == "" {
+		return errors.New("initialized state database is missing its payload binding object")
 	}
 	if initialize {
 		entries, _, err := state.List(ctx, "", "", 2)
@@ -63,7 +61,7 @@ func bindFreshState(ctx context.Context, state *dbstate.Store, payload storage.S
 		return errors.New("fresh state database does not match the initialized payload namespace")
 	}
 	if initialize {
-		return state.ActivateFresh(ctx, binding, cursorKeyPath)
+		return state.Bind(ctx, binding, cursorKeyPath)
 	}
 	return nil
 }

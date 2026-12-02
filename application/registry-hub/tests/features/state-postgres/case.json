@@ -1,0 +1,14 @@
+{
+  "id": "feature-state-postgres",
+  "description": "Verify state persistence and readiness with the bundled PostgreSQL dependency.",
+  "dependsOn": ["upstream-persistence-fixture"],
+  "timeoutSeconds": 900,
+  "preconditions": ["The isolated release has a ready bundled PostgreSQL primary and a completed upstream fixture."],
+  "assertions": [
+    "The backend reads its PostgreSQL password from the dependency Secret.",
+    "A solidified task survives a backend Pod restart.",
+    "The backend becomes unready during PostgreSQL loss and recovers its previous task when PostgreSQL returns."
+  ],
+  "outputs": ["Task ID, manifest digest and PostgreSQL readiness transitions."],
+  "requirements": ["docs/configuration.md", "docs/operations.md"]
+}

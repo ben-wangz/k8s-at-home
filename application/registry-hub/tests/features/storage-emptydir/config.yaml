@@ -1,0 +1,11 @@
+backend:
+  persistence:
+    enabled: false
+storage:
+  state:
+    sqlite:
+      enabled: false
+registry:
+  storage:
+    filesystem:
+      enabled: false

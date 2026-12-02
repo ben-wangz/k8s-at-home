@@ -83,7 +83,7 @@ func validateGCJobOwnership(object map[string]any, fullname string) error {
 }
 
 func (environment Environment) ensureReleaseResourcesGone(ctx context.Context, release string) error {
-	for _, resource := range []string{"pods", "deployments", "services", "jobs", "persistentvolumeclaims", "configmaps", "secrets", "roles", "rolebindings", "serviceaccounts", "networkpolicies"} {
+	for _, resource := range releaseResources {
 		remaining, err := environment.listIdentities(ctx, resource, "app.kubernetes.io/instance="+release)
 		if err != nil {
 			return err

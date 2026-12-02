@@ -47,6 +47,8 @@ func ValidateRegistration(registration Registration, id, contextName string) err
 	return nil
 }
 
+const retiredSQLiteScenario = "feature-state-sqlite"
+
 var scenarioReleaseKeys = map[string]string{
 	"feature-minimal":                 "min",
 	"feature-quota-convergence":       "quota",
@@ -55,7 +57,9 @@ var scenarioReleaseKeys = map[string]string{
 	"feature-client-auth-catalog":     "authcat",
 	"feature-upstream-auth-transport": "upauth",
 	"feature-backend-s3":              "backs3",
-	"feature-state-sqlite":            "sqlite",
+	retiredSQLiteScenario:             "sqlite",
+	"feature-state-postgres":          "pg",
+	"feature-storage-emptydir":        "emptydir",
 	"feature-upstream-latency":        "lat",
 	"feature-upstream-latency-s3":     "lats3",
 	"feature-upstream-matrix-s3":      "ups3",
@@ -71,7 +75,9 @@ var scenarioReleaseKeys = map[string]string{
 func ScenarioIDs() []string {
 	ids := make([]string, 0, len(scenarioReleaseKeys))
 	for id := range scenarioReleaseKeys {
-		ids = append(ids, id)
+		if id != retiredSQLiteScenario {
+			ids = append(ids, id)
+		}
 	}
 	sort.Strings(ids)
 	return ids

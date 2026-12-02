@@ -70,6 +70,9 @@ func Run(ctx context.Context, environment testkit.CaseContext) error {
 	if err := assertServiceReadinessRouting(text); err != nil {
 		return err
 	}
+	if err := assertStorageRendering(ctx, environment, first); err != nil {
+		return err
+	}
 	for _, name := range []string{"REGISTRY_HUB_LIMIT_CLOSURE_OBJECTS", "REGISTRY_HUB_LIMIT_CLOSURE_BYTES"} {
 		if strings.Contains(text, "- name: "+name) {
 			return fmt.Errorf("default Helm rendering overrides application default %s", name)
@@ -121,6 +124,7 @@ func Run(ctx context.Context, environment testkit.CaseContext) error {
 		"externalCombinations":         "verified",
 		"closureLimitOverridesAbsent":  true,
 		"adminServiceReadinessRouting": true,
+		"storageRendering":             "verified",
 	})
 }
 
@@ -164,8 +168,8 @@ func renderWithNumericSettings(ctx context.Context, environment testkit.CaseCont
 }
 
 func renderWithSetFlag(ctx context.Context, environment testkit.CaseContext, flag string, settings ...string) ([]byte, error) {
-	arguments := []string{"template", "rh-default-" + environment.RunID, environment.ChartDir,
-		"--namespace", environment.Namespace, "--values", environment.BaseValues}
+	arguments := []string{"template", defaultRenderRelease(environment), environment.ChartDir,
+		"--namespace", environment.Namespace}
 	for _, setting := range settings {
 		arguments = append(arguments, flag, setting)
 	}
@@ -219,10 +223,12 @@ func renderedEnvironmentValue(rendered, name string) (string, bool) {
 }
 
 func rejectPartialExternalAuth(ctx context.Context, environment testkit.CaseContext, setting string) error {
-	_, err := testkit.Command(ctx, "helm", "template", "rh-default-"+environment.RunID, environment.ChartDir,
-		"--namespace", environment.Namespace, "--values", environment.BaseValues, "--set-string", setting)
+	_, err := testkit.Command(ctx, "helm", "template", defaultRenderRelease(environment), environment.ChartDir,
+		"--namespace", environment.Namespace, "--set-string", setting)
 	if err == nil || !strings.Contains(err.Error(), "must both be empty or both reference external Secrets") {
 		return fmt.Errorf("Helm did not reject the incomplete external authentication configuration")
 	}
 	return nil
 }
+
+func defaultRenderRelease(env testkit.CaseContext) string { return "rh-default-" + env.RunID }

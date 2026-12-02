@@ -15,11 +15,21 @@ func (environment Environment) Pause(ctx context.Context, registration Registrat
 	if err := ValidateRegistration(registration, registration.ID, registration.KubeContext); err != nil {
 		return err
 	}
-	objects, err := testkit.KubectlJSON(ctx, Namespace, "get", "deployments", "-l", "app.kubernetes.io/instance="+registration.Release)
+	if err := environment.pauseWorkloads(ctx, registration, registrationUID, "deployment"); err != nil {
+		return err
+	}
+	if registration.ScenarioID == "feature-state-postgres" {
+		return environment.pauseWorkloads(ctx, registration, registrationUID, "statefulset")
+	}
+	return nil
+}
+
+func (environment Environment) pauseWorkloads(ctx context.Context, registration Registration, registrationUID, kind string) error {
+	objects, err := testkit.KubectlJSON(ctx, Namespace, "get", kind+"s", "-l", "app.kubernetes.io/instance="+registration.Release)
 	if err != nil {
 		return err
 	}
-	deployments := []pausedDeployment{}
+	workloads := []pausedWorkload{}
 	for _, raw := range testkit.Slice(objects["items"]) {
 		current, identity, err := environment.GetRegistration(ctx, registration.ID)
 		if err != nil {
@@ -34,19 +44,23 @@ func (environment Environment) Pause(ctx context.Context, registration Registrat
 		uid := testkit.String(metadata["uid"])
 		version := testkit.String(metadata["resourceVersion"])
 		labels := testkit.Map(metadata["labels"])
-		if uid == "" || version == "" || (name != registration.Fullname && !strings.HasPrefix(name, registration.Fullname+"-")) || testkit.String(labels["app.kubernetes.io/instance"]) != registration.Release {
-			return fmt.Errorf("deployment %s has unexpected ownership; refusing to pause", name)
+		ownedName := name == registration.Fullname || strings.HasPrefix(name, registration.Fullname+"-")
+		if kind == "statefulset" {
+			ownedName = name == registration.Release+"-postgresql"
+		}
+		if uid == "" || version == "" || !ownedName || testkit.String(labels["app.kubernetes.io/instance"]) != registration.Release {
+			return fmt.Errorf("%s %s has unexpected ownership; refusing to pause", kind, name)
 		}
 		matchLabels := testkit.Map(testkit.Map(testkit.Map(object["spec"])["selector"])["matchLabels"])
 		if testkit.String(matchLabels["app.kubernetes.io/instance"]) != registration.Release {
-			return fmt.Errorf("deployment %s has an unexpected pod selector", name)
+			return fmt.Errorf("%s %s has an unexpected pod selector", kind, name)
 		}
 		selector := []string{}
 		for key, value := range matchLabels {
 			selector = append(selector, key+"="+testkit.String(value))
 		}
 		sort.Strings(selector)
-		deployments = append(deployments, pausedDeployment{name: name, uid: uid, selector: strings.Join(selector, ",")})
+		workloads = append(workloads, pausedWorkload{kind: kind, name: name, uid: uid, selector: strings.Join(selector, ",")})
 		patch, err := json.Marshal([]map[string]any{
 			{"op": "test", "path": "/metadata/uid", "value": uid},
 			{"op": "test", "path": "/metadata/resourceVersion", "value": version},
@@ -56,37 +70,38 @@ func (environment Environment) Pause(ctx context.Context, registration Registrat
 		if err != nil {
 			return err
 		}
-		if _, err := testkit.Command(ctx, "kubectl", "-n", Namespace, "patch", "deployment", name, "--type=json", "-p", string(patch)); err != nil {
+		if _, err := testkit.Command(ctx, "kubectl", "-n", Namespace, "patch", kind, name, "--type=json", "-p", string(patch)); err != nil {
 			return err
 		}
 	}
-	for _, deployment := range deployments {
-		if err := environment.waitPausedDeployment(ctx, deployment); err != nil {
+	for _, workload := range workloads {
+		if err := environment.waitPausedWorkload(ctx, workload); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-type pausedDeployment struct {
+type pausedWorkload struct {
+	kind     string
 	name     string
 	uid      string
 	selector string
 }
 
-func (environment Environment) waitPausedDeployment(ctx context.Context, deployment pausedDeployment) error {
+func (environment Environment) waitPausedWorkload(ctx context.Context, workload pausedWorkload) error {
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		object, err := testkit.KubectlGet(ctx, Namespace, "deployment", deployment.name)
+		object, err := testkit.KubectlGet(ctx, Namespace, workload.kind, workload.name)
 		if err != nil {
 			return err
 		}
 		metadata := testkit.Map(object["metadata"])
-		if testkit.String(metadata["uid"]) != deployment.uid || testkit.Int(testkit.Map(object["spec"])["replicas"]) != 0 {
-			return fmt.Errorf("deployment %s changed while pausing", deployment.name)
+		if testkit.String(metadata["uid"]) != workload.uid || testkit.Int(testkit.Map(object["spec"])["replicas"]) != 0 {
+			return fmt.Errorf("%s %s changed while pausing", workload.kind, workload.name)
 		}
-		pods, err := testkit.KubectlJSON(ctx, Namespace, "get", "pods", "-l", deployment.selector)
+		pods, err := testkit.KubectlJSON(ctx, Namespace, "get", "pods", "-l", workload.selector)
 		if err != nil {
 			return err
 		}
@@ -95,7 +110,7 @@ func (environment Environment) waitPausedDeployment(ctx context.Context, deploym
 			owners := testkit.Slice(testkit.Map(testkit.Map(raw)["metadata"])["ownerReferences"])
 			for _, rawOwner := range owners {
 				owner := testkit.Map(rawOwner)
-				if owner["controller"] == true && testkit.String(owner["kind"]) == "ReplicaSet" && strings.HasPrefix(testkit.String(owner["name"]), deployment.name+"-") {
+				if workload.ownsPod(owner) {
 					remaining = true
 				}
 			}
@@ -110,4 +125,14 @@ func (environment Environment) waitPausedDeployment(ctx context.Context, deploym
 		case <-ticker.C:
 		}
 	}
+}
+
+func (workload pausedWorkload) ownsPod(owner map[string]any) bool {
+	if owner["controller"] != true {
+		return false
+	}
+	if workload.kind == "statefulset" {
+		return owner["kind"] == "StatefulSet" && owner["uid"] == workload.uid
+	}
+	return owner["kind"] == "ReplicaSet" && strings.HasPrefix(testkit.String(owner["name"]), workload.name+"-")
 }

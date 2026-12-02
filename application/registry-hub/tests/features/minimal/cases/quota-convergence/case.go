@@ -9,6 +9,7 @@ import (
 
 	"github.com/ben-wangz/registry-hub-tests/features/minimal/cases/support"
 	upstreammirror "github.com/ben-wangz/registry-hub-tests/features/minimal/cases/upstream-mirror"
+	"github.com/ben-wangz/registry-hub-tests/internal/statefixture"
 	"github.com/ben-wangz/registry-hub-tests/internal/testkit"
 )
 
@@ -25,7 +26,11 @@ func Run(ctx context.Context, environment testkit.CaseContext) (runErr error) {
 	if err != nil {
 		return err
 	}
-	if err := seedHistoricalTasks(ctx, environment); err != nil {
+	image, err := statefixture.Build(ctx, environment)
+	if err != nil {
+		return err
+	}
+	if err := statefixture.Run(ctx, environment, image, "seed-tasks", environment.RunID); err != nil {
 		return err
 	}
 	defer func() {

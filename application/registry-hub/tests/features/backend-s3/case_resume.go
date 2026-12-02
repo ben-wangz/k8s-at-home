@@ -39,10 +39,15 @@ func verifyBackendS3Resume(ctx context.Context, environment testkit.CaseContext,
 	if err != nil {
 		return nil, err
 	}
-	stateKey := prefix + "state.json"
 	chunks := countObjectPath(partial, prefix, "/chunks/")
-	if _, exists := partial[stateKey]; !exists || chunks == 0 {
-		return nil, fmt.Errorf("interrupted download has no persisted S3 state or chunks: state=%t chunks=%d", partial[stateKey] != "", chunks)
+	if err := verifyPayloadObjects(partial); err != nil {
+		return nil, err
+	}
+	if chunks == 0 {
+		return nil, fmt.Errorf("interrupted download has no persisted S3 chunks")
+	}
+	if err := verifyDownloadState(ctx, environment, digest); err != nil {
+		return nil, err
 	}
 	blob, err := support.ReadBlob(ctx, registry, resumeFixtureRepository, digest)
 	if err != nil || len(blob) != len(expected) || support.Digest(blob) != digest {
@@ -94,10 +99,33 @@ func verifyBackendS3Resume(ctx context.Context, environment testkit.CaseContext,
 	return map[string]any{
 		"digest": digest, "size": int64(len(blob)), "firstAttemptStatus": firstStatus,
 		"blobTaskID": testkit.String(blobTask["id"]), "blobTaskStatus": testkit.String(blobTask["status"]),
-		"stateKey": stateKey, "partialChunkCount": chunks, "temporaryObjectsAfterCompletion": countObjectPrefix(after, prefix),
+		"stateEvidence": "matching_state", "partialChunkCount": chunks, "temporaryObjectsAfterCompletion": countObjectPrefix(after, prefix),
 		"cacheObjectKey": cacheKey, "rangeOffsets": offsets, "status503": countLogStatus(lines, "status=503"),
 		"multipartObjectSize": storedSize, "multipartETag": multipartETag, "multipartParts": int64(multipartParts),
 	}, nil
+}
+
+func verifyDownloadState(ctx context.Context, environment testkit.CaseContext, digest string) error {
+	query := url.Values{"digest": {digest}, "stateEvidence": {"matching_state"}}
+	response, err := support.AdminRequest(ctx, environment, http.MethodGet, "/api/v1/download-reservations?"+query.Encode(), nil, nil)
+	if err != nil {
+		return err
+	}
+	var page struct {
+		Items []struct {
+			Digest        string `json:"digest"`
+			StateEvidence string `json:"stateEvidence"`
+			ReservedBytes int64  `json:"reservedBytes"`
+		} `json:"items"`
+	}
+	if _, err := support.DecodeJSON(response, 2<<20, &page); err != nil {
+		return err
+	}
+	if response.StatusCode != http.StatusOK || len(page.Items) != 1 ||
+		page.Items[0].Digest != digest || page.Items[0].StateEvidence != "matching_state" || page.Items[0].ReservedBytes <= 0 {
+		return fmt.Errorf("interrupted download has no matching persisted reservation")
+	}
+	return nil
 }
 
 func waitForBlobTask(ctx context.Context, environment testkit.CaseContext, digest string) (map[string]any, error) {

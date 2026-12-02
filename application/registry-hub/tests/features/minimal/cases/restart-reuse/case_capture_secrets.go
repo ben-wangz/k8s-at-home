@@ -99,10 +99,12 @@ func verifyRecreatedInitializationJob(ctx context.Context, environment testkit.C
 }
 
 func renderChart(ctx context.Context, environment testkit.CaseContext) (string, error) {
-	result, err := testkit.Command(ctx, "helm", "template", environment.Release, environment.ChartDir,
+	args := []string{"template", environment.Release, environment.ChartDir,
 		"--namespace", environment.Namespace,
 		"--values", environment.BaseValues,
-		"--values", environment.ValuesFile)
+		"--values", environment.ValuesFile}
+	args = append(args, retainedClaimArguments()...)
+	result, err := testkit.Command(ctx, "helm", args...)
 	if err != nil {
 		return "", err
 	}

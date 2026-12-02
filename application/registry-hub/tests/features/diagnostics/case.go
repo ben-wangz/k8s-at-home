@@ -92,13 +92,6 @@ func Run(ctx context.Context, environment testkit.CaseContext) error {
 		return fmt.Errorf("retained accounting changed across restart: status=%d error=%v", status, err)
 	}
 	details := map[string]any{"snapshotID": snapshot.SnapshotID, "domains": snapshot.Domains, "cost": snapshot.Cost, "objects": objects, "usageGroups": groups, "fixtureLogicalBytes": logicalBytes, "dependencyTaskObservations": dependencyTasks, "elapsedSeconds": time.Since(started).Seconds(), "restart": "immutable_report_preserved"}
-	if environment.ScenarioID == "feature-diagnostics-s3" {
-		seededRecovery, err := verifySeededStorageRecoveryS3(ctx, environment, snapshot)
-		if err != nil {
-			return err
-		}
-		details["seededS3Recovery"] = seededRecovery
-	}
 	return support.WriteResult(environment, details)
 }
 

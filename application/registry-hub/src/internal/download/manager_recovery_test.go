@@ -50,7 +50,7 @@ func TestOldFenceCannotCommitAfterOwnershipTakeover(t *testing.T) {
 }
 
 func TestCleanupReclaimsExpiredChunksAndQuota(t *testing.T) {
-	t.Run("legacy", func(t *testing.T) {
+	t.Run("filesystem_store", func(t *testing.T) {
 		ctx, store := testDownloadStore(t)
 		checkExpiredDownloadCleanup(t, ctx, store)
 	})
@@ -61,7 +61,7 @@ func TestCleanupReclaimsExpiredChunksAndQuota(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer state.Close()
-		checkExpiredDownloadCleanup(t, ctx, splitstore.New(state, payload, false))
+		checkExpiredDownloadCleanup(t, ctx, splitstore.New(state, payload))
 	})
 }
 

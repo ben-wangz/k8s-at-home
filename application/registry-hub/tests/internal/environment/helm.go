@@ -54,10 +54,7 @@ func (environment Environment) Service(ctx context.Context, name, portName strin
 
 func (environment Environment) Restart(ctx context.Context, fullname string) error {
 	for _, name := range []string{fullname, fullname + "-registry"} {
-		if _, err := testkit.Command(ctx, "kubectl", "-n", Namespace, "rollout", "restart", "deployment/"+name); err != nil {
-			return err
-		}
-		if _, err := testkit.Command(ctx, "kubectl", "-n", Namespace, "rollout", "status", "deployment/"+name, "--timeout=5m"); err != nil {
+		if err := testkit.RestartDeployment(ctx, Namespace, name); err != nil {
 			return err
 		}
 	}

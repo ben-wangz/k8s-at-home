@@ -9,7 +9,7 @@ import (
 )
 
 func blobTaskIsSolidified(task map[string]any) bool {
-	return testkit.String(task["status"]) == "solidified"
+	return testkit.String(task["status"]) == "solidified" && task["terminalCleanupComplete"] == true && task["gcProtectionActive"] == false
 }
 
 func waitForBlobTaskSolidified(ctx context.Context, environment testkit.CaseContext, initial map[string]any) (map[string]any, error) {
@@ -29,6 +29,9 @@ func waitForBlobTaskSolidified(ctx context.Context, environment testkit.CaseCont
 		case <-ctx.Done():
 			return current, ctx.Err()
 		case <-deadline.C:
+			if status == "solidified" {
+				return current, fmt.Errorf("blob task %s solidified but its terminal protection cleanup did not complete", taskID)
+			}
 			return current, fmt.Errorf("blob task %s remained %s while awaiting manifest anchoring", taskID, status)
 		case <-time.After(500 * time.Millisecond):
 			updated, err := taskDetailByID(ctx, environment, taskID)

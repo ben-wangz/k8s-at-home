@@ -2,9 +2,9 @@
   "id": "default-render",
   "description": "Verify the default render scenario.",
   "dependsOn": [],
-  "timeoutSeconds": 90,
+  "timeoutSeconds": 180,
   "preconditions": ["The feature configuration is deployed and all declared dependencies have passed."],
-  "assertions": ["All case-specific behavior is verified by the declared checks."],
+  "assertions": ["All case-specific behavior is verified by the declared checks.", "Each filesystem and SQLite PVC can be disabled independently, existing claims and StorageClass settings are reflected in the manifests, and both PostgreSQL modes reference Secrets."],
   "checks": [{"id":"default-render.closure-limits-defaulted","description":"Verify default render closure limits defaulted."},{"id":"default-render.service-readiness-routing","description":"Verify only the admin Service publishes not-ready backend endpoints."},{"id":"default-render.integer-retention-seconds","description":"Verify default and numeric Helm retention values render as base-10 integers."}],
   "outputs": ["Case result and declared check evidence."],
   "requirements": ["docs/security.md","docs/configuration.md"]

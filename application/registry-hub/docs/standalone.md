@@ -12,7 +12,7 @@ HUB_ROOT=/srv/registry-hub
 DISTRIBUTION_BIN=/opt/registry-hub/bin/registry
 umask 077
 mkdir -p "$HUB_ROOT/bin" "$HUB_ROOT/secrets" \
-  "$HUB_ROOT/backend" "$HUB_ROOT/registry"
+  "$HUB_ROOT/backend" "$HUB_ROOT/state" "$HUB_ROOT/registry"
 go build -C "$REPO_ROOT/application/registry-hub/src" \
   -o "$HUB_ROOT/bin/registry-hub" ./cmd/registry-hub
 ```
@@ -114,6 +114,7 @@ export REGISTRY_HUB_CLIENT_ADDR=127.0.0.1:5000
 export REGISTRY_HUB_ADMIN_ADDR=127.0.0.1:8081
 export REGISTRY_HUB_STORAGE_BACKEND=filesystem
 export REGISTRY_HUB_FILESYSTEM_ROOT="$HUB_ROOT/backend"
+export REGISTRY_HUB_STATE_SQLITE_PATH="$HUB_ROOT/state/state.db"
 export REGISTRY_HUB_DISTRIBUTION_ENDPOINT=https://localhost:5001
 export REGISTRY_HUB_DISTRIBUTION_CA_FILE="$HUB_ROOT/secrets/tls.crt"
 export REGISTRY_HUB_DISTRIBUTION_AUTH_CONFIG="@$HUB_ROOT/secrets/distribution.json"

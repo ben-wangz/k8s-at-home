@@ -7,17 +7,15 @@ import (
 )
 
 type StateStorage struct {
-	Backend                string
-	Bootstrap              string
-	PostgresDSN            string
-	PostgresMaxConnections int
-	SQLitePath             string
+	Backend                 string
+	PostgresDSN             string
+	PostgresMaxConnections  int
+	SQLitePath              string
+	EphemeralBackendStorage bool
 }
 
 func (s StateStorage) validate(payloadBackend, payloadRoot string) error {
 	switch s.Backend {
-	case "", "legacy":
-		return nil
 	case "postgres":
 		if strings.TrimSpace(s.PostgresDSN) == "" || s.PostgresMaxConnections < 1 || s.PostgresMaxConnections > 128 {
 			return errors.New("PostgreSQL state requires a DSN and a connection limit between 1 and 128")
@@ -30,10 +28,7 @@ func (s StateStorage) validate(payloadBackend, payloadRoot string) error {
 			return errors.New("SQLite state database must be outside the payload root")
 		}
 	default:
-		return errors.New("state backend must be legacy, postgres or sqlite")
-	}
-	if s.Bootstrap != "fresh" && s.Bootstrap != "imported" {
-		return errors.New("state bootstrap must be fresh or imported")
+		return errors.New("state backend must be postgres or sqlite")
 	}
 	return nil
 }

@@ -58,6 +58,7 @@ func verifyBackendS3Environment(ctx context.Context, environment testkit.CaseCon
 	fixtureName := environment.Release + backendS3SecretSuffix
 	expected := map[string]string{
 		"REGISTRY_HUB_STORAGE_BACKEND":        "s3",
+		"REGISTRY_HUB_STATE_BACKEND":          "sqlite",
 		"REGISTRY_HUB_S3_ENDPOINT":            fmt.Sprintf("http://%s.%s.svc.cluster.local:8080", fixtureName, environment.Namespace),
 		"REGISTRY_HUB_S3_REGION":              "us-east-1",
 		"REGISTRY_HUB_S3_BUCKET":              "rh-" + environment.RunID,

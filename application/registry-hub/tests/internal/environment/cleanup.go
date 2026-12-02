@@ -7,6 +7,11 @@ import (
 	"github.com/ben-wangz/registry-hub-tests/internal/testkit"
 )
 
+var releaseResources = []string{
+	"pods", "deployments", "statefulsets", "poddisruptionbudgets", "services", "jobs",
+	"persistentvolumeclaims", "configmaps", "secrets", "roles", "rolebindings", "serviceaccounts", "networkpolicies",
+}
+
 func (environment Environment) OwnedResources(ctx context.Context, id, release, fullname string) ([]testkit.ResourceIdentity, []testkit.ResourceIdentity, error) {
 	pvcs, err := environment.listIdentities(ctx, "persistentvolumeclaims", "app.kubernetes.io/instance="+release)
 	if err != nil {
@@ -70,11 +75,6 @@ func (environment Environment) Destroy(ctx context.Context, registration Registr
 	if err := environment.Uninstall(ctx, registration.Release); err != nil {
 		return nil, err
 	}
-	for _, resource := range pvcs {
-		if err := deleteOwnedPVC(ctx, registration.Release, resource); err != nil {
-			return nil, err
-		}
-	}
 	for _, resource := range generated {
 		if err := deleteGeneratedObject(ctx, registration.ID, registration.Fullname, resource); err != nil {
 			return nil, err
@@ -82,6 +82,11 @@ func (environment Environment) Destroy(ctx context.Context, registration Registr
 	}
 	if err := environment.deleteGCJobsForInstance(ctx, registration.ID, registration.Fullname); err != nil {
 		return nil, err
+	}
+	for _, resource := range pvcs {
+		if err := deleteOwnedPVC(ctx, registration.Release, resource); err != nil {
+			return nil, err
+		}
 	}
 	if err := environment.ensureReleaseResourcesGone(ctx, registration.Release); err != nil {
 		return nil, err
@@ -93,7 +98,7 @@ func (environment Environment) Destroy(ctx context.Context, registration Registr
 }
 
 func (environment Environment) VerifyAbsent(ctx context.Context, id string) error {
-	for _, scenarioID := range ScenarioIDs() {
+	for _, scenarioID := range append(ScenarioIDs(), retiredSQLiteScenario) {
 		release, err := ReleaseName(scenarioID, id)
 		if err != nil {
 			return err
@@ -106,10 +111,7 @@ func (environment Environment) VerifyAbsent(ctx context.Context, id string) erro
 		if exists {
 			return fmt.Errorf("Helm release %s remains without its test registration", release)
 		}
-		for _, resource := range []string{
-			"pods", "deployments", "services", "jobs", "persistentvolumeclaims", "configmaps",
-			"secrets", "roles", "rolebindings", "serviceaccounts", "networkpolicies",
-		} {
+		for _, resource := range releaseResources {
 			remaining, err := environment.listIdentities(ctx, resource, "app.kubernetes.io/instance="+release)
 			if err != nil {
 				return err

@@ -1,0 +1,16 @@
+global:
+  security:
+    allowInsecureImages: true
+storage:
+  state:
+    backend: postgres
+postgresql:
+  enabled: true
+  image:
+    registry: container-registry-mirror.internal.home.geekcity.tech:32443
+    repository: docker.io/bitnami/postgresql
+    digest: sha256:c5c2e2bddd4547517ad9c67eea9ac60066b259b56402ba40d162182ab552b442
+  primary:
+    persistence:
+      labels:
+        app.kubernetes.io/instance: "{{ .Release.Name }}"

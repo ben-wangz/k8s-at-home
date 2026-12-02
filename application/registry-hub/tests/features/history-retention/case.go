@@ -147,10 +147,6 @@ func Run(ctx context.Context, environment testkit.CaseContext) error {
 	if err != nil {
 		return err
 	}
-	rangePreviewID, rangePreview, rangeOperationID, err := exerciseRangeCleanup(ctx, environment, credentials.Operator, credentials.Observer)
-	if err != nil {
-		return err
-	}
 	completedAt, err := parseTime(completed["completedAt"])
 	if err != nil {
 		return fmt.Errorf("cleanup result omitted its completion time: %w", err)
@@ -197,10 +193,13 @@ func Run(ctx context.Context, environment testkit.CaseContext) error {
 	if status, _, err := call(ctx, environment, &credentials.Observer, http.MethodGet, "/api/v1/background/history_cleanup/"+operationID, ""); err != nil || status != http.StatusGone {
 		return fmt.Errorf("expired terminal history status=%d error=%v", status, err)
 	}
-	receiptTTLGap := time.Duration(retentionProfile["fullWorkReceiptRetention"]-retentionProfile["terminalHistoryRetention"]) * time.Second
 	retentionSweep := time.Duration(retentionProfile["retentionSweepInterval"]) * time.Second
-	receiptCleanupWait := receiptTTLGap + min(retentionSweep*4, time.Minute) + 30*time.Second
+	receiptCleanupWait := time.Duration(retentionProfile["fullWorkReceiptRetention"])*time.Second + min(retentionSweep*4, time.Minute) + 30*time.Second
 	receiptCleanup, archiveCleanup, err := waitForReceiptCleanup(ctx, environment, credentials.Observer, receiptCleanupWait)
+	if err != nil {
+		return err
+	}
+	rangePreviewID, rangePreview, rangeOperationID, err := exerciseRangeCleanup(ctx, environment, credentials.Operator, credentials.Observer)
 	if err != nil {
 		return err
 	}

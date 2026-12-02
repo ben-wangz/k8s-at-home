@@ -57,9 +57,13 @@ func scenarioRegistry() map[string]ScenarioDefinition {
 			ID: "feature-backend-s3", ConfigPath: "tests/features/backend-s3/config.yaml",
 			CaseIDs: []string{"default-render", "installation", "upstream-persistence-fixture", "feature-backend-s3", "image-inventory", "registry-roundtrip", "admin-auth", "initialization-secrets"}, BackendS3: true,
 		},
-		"feature-state-sqlite": {
-			ID: "feature-state-sqlite", ConfigPath: "tests/features/state-sqlite/config.yaml", BackendS3: true,
-			CaseIDs: []string{"default-render", "installation", "admin-auth", "initialization-secrets", "registry-roundtrip", "restart-reuse", "upstream-persistence-fixture"},
+		"feature-state-postgres": {
+			ID: "feature-state-postgres", ConfigPath: "tests/features/state-postgres/config.yaml",
+			CaseIDs: []string{"default-render", "installation", "upstream-persistence-fixture", "feature-state-postgres"},
+		},
+		"feature-storage-emptydir": {
+			ID: "feature-storage-emptydir", ConfigPath: "tests/features/storage-emptydir/config.yaml",
+			CaseIDs: []string{"default-render", "installation", "feature-storage-emptydir"},
 		},
 		"feature-upstream-latency": {
 			ID: "feature-upstream-latency", ConfigPath: "tests/features/upstream-latency/config.yaml",

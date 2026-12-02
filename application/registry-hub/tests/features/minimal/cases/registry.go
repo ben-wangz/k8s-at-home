@@ -44,6 +44,8 @@ import (
 	upstreamresume "github.com/ben-wangz/registry-hub-tests/features/minimal/cases/upstream-resume"
 	referrersfallback "github.com/ben-wangz/registry-hub-tests/features/referrers-fallback"
 	registrys3 "github.com/ben-wangz/registry-hub-tests/features/registry-s3"
+	statepostgres "github.com/ben-wangz/registry-hub-tests/features/state-postgres"
+	storageemptydir "github.com/ben-wangz/registry-hub-tests/features/storage-emptydir"
 	storageredirect "github.com/ben-wangz/registry-hub-tests/features/storage-redirect"
 	upstreamauthtransport "github.com/ben-wangz/registry-hub-tests/features/upstream-auth-transport"
 	"github.com/ben-wangz/registry-hub-tests/internal/testkit"
@@ -86,6 +88,8 @@ func Registry() ([]testkit.Case, error) {
 		clientauthcatalog.New,
 		upstreamauthtransport.New,
 		backends3.New,
+		statepostgres.New,
+		storageemptydir.New,
 		diagnostics.New,
 		historyretention.New,
 		registrys3.New,

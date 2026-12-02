@@ -22,7 +22,6 @@ type control struct {
 	Name    string `gorm:"primaryKey;size:64"`
 	Version int
 	Binding string
-	Phase   string
 }
 
 func (control) TableName() string { return "registry_hub_state_control" }
@@ -121,7 +120,7 @@ func (s *Store) readControl(ctx context.Context, name string) (control, error) {
 	return value, databaseError(ctx, err, false)
 }
 
-func (s *Store) ActivateFresh(ctx context.Context, binding, signingKey string) error {
+func (s *Store) Bind(ctx context.Context, binding, signingKey string) error {
 	count, err := s.count(ctx)
 	if err != nil {
 		return err
@@ -132,28 +131,24 @@ func (s *Store) ActivateFresh(ctx context.Context, binding, signingKey string) e
 	if _, err := s.Head(ctx, signingKey); err != nil {
 		return err
 	}
-	return s.createActivation(ctx, binding, "fresh")
-}
-
-func (s *Store) Activation(ctx context.Context, binding string) (string, error) {
-	value, err := s.readControl(ctx, "activation")
-	if err != nil {
-		return "", err
-	}
-	if value.Binding != binding {
-		return "", errors.New("state database belongs to a different payload namespace")
-	}
-	return value.Phase, nil
-}
-
-func (s *Store) createActivation(ctx context.Context, binding, phase string) error {
 	result := s.db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).
-		Create(&control{Name: "activation", Binding: binding, Phase: phase})
+		Create(&control{Name: "activation", Binding: binding})
 	if result.Error != nil {
 		return databaseError(ctx, result.Error, true)
 	}
 	if result.RowsAffected == 0 {
 		return storage.ErrAlreadyExists
+	}
+	return nil
+}
+
+func (s *Store) CheckBinding(ctx context.Context, binding string) error {
+	value, err := s.readControl(ctx, "activation")
+	if err != nil {
+		return err
+	}
+	if value.Binding != binding {
+		return errors.New("state database belongs to a different payload namespace")
 	}
 	return nil
 }

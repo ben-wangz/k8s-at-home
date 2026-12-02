@@ -2,7 +2,7 @@
   "id": "feature-history-retention",
   "description": "Exercise principal-bound history cleanup and short-profile retention expiry in an isolated release.",
   "dependsOn": [],
-  "timeoutSeconds": 600,
+  "timeoutSeconds": 1200,
   "preconditions": ["The isolated release uses run-scoped observer and history-cleanup credentials and a short retention profile."],
   "assertions": ["Only the history-cleanup role can preview and submit cleanup; configured intervals and active retention workers are reported; asynchronous bounded-range previews expose their limits and executable segments; expired previews, cleanup results, and terminal projections leave their query windows; automatic full-receipt cleanup deletes eligible test data."],
   "checks": [

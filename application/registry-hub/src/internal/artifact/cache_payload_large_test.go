@@ -137,7 +137,7 @@ func TestDatabaseStateStreamsLargeCachePayload(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer payload.Close()
-	cache := NewCache(splitstore.New(state, payload, false))
+	cache := NewCache(splitstore.New(state, payload))
 	size := int64(dbstate.MaxRecordBytes + 1)
 	hash := sha256.New()
 	if _, err := io.CopyN(hash, &generatedLayer{}, size); err != nil {

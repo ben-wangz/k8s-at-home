@@ -22,10 +22,11 @@ Backend storage and Distribution storage are independent:
 
 | Storage domain | Contents | Default |
 | --- | --- | --- |
-| Backend | Verified temporary objects, task state, inventory, durable background work, checkpoints, leases, deletion generations, repair state, and GC gate state. | 20 GiB filesystem PVC. |
+| Backend payloads | Verified cache bodies, staging bodies, and download chunks. | 20 GiB filesystem PVC. |
+| Backend state | Task state, inventory, durable background work, checkpoints, leases, deletion generations, repair state, and GC gate state. | SQLite on a 10 GiB PVC. PostgreSQL is also supported. |
 | Distribution | Published images and other OCI artifacts. | 100 GiB filesystem PVC. |
 
-Each can use its own S3 configuration. The backend reads and writes published content through the standard Registry API; it does not manipulate Distribution's private storage layout.
+Backend payloads and Distribution can each use their own S3 configuration. The backend reads and writes published content through the standard Registry API.
 
 ## Reads and publication
 
