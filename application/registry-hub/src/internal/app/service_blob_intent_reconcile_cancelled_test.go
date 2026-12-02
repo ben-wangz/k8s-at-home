@@ -7,7 +7,6 @@ import (
 	"registry-hub/internal/tasks"
 	"strings"
 	"testing"
-	"time"
 )
 
 func TestBlobIntentReconciliationDoesNotRestoreCancelledProtectionOwner(t *testing.T) {
