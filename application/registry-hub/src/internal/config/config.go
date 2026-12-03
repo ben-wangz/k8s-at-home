@@ -133,6 +133,7 @@ type Config struct {
 	GCLifecycleConfig             string
 	GCImage                       string
 	GCImagePullSecrets            []ImagePullSecretReference
+	GCResources                   GCJobResources
 	GCConfigMap                   string
 	GCConfigDigest                string
 	GCEnvSecret                   string

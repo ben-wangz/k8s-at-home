@@ -66,6 +66,24 @@ func TestLoadUsesConfiguredDownloadFinalizeTimeout(t *testing.T) {
 	}
 }
 
+func TestLoadUsesConfiguredGCJobResources(t *testing.T) {
+	clearRegistryHubEnvironment(t)
+	t.Setenv("REGISTRY_HUB_ADMIN_AUTH_CONFIG", `{"basic":[{"username":"admin","password":"secret","permissions":["task-admin"]}]}`)
+	t.Setenv("REGISTRY_HUB_DISTRIBUTION_AUTH_CONFIG", `{"username":"registry","password":"secret"}`)
+	t.Setenv("REGISTRY_HUB_GC_JOB_RESOURCES", `{"requests":{"cpu":"500m"},"limits":{"memory":"768Mi"}}`)
+	loaded, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.GCResources.Requests["cpu"] != "500m" || loaded.GCResources.Limits["memory"] != "768Mi" {
+		t.Fatalf("loaded GC Job resources = %+v", loaded.GCResources)
+	}
+	t.Setenv("REGISTRY_HUB_GC_JOB_RESOURCES", `{"limits":["768Mi"]}`)
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "REGISTRY_HUB_GC_JOB_RESOURCES") {
+		t.Fatalf("malformed GC Job resources error = %v", err)
+	}
+}
+
 func TestLoadUsesConfiguredS3ReplayLimits(t *testing.T) {
 	clearRegistryHubEnvironment(t)
 	t.Setenv("REGISTRY_HUB_ADMIN_AUTH_CONFIG", `{"basic":[{"username":"admin","password":"secret","permissions":["task-admin"]}]}`)

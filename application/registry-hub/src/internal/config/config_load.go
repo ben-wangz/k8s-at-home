@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -59,26 +58,7 @@ func Load() (Config, error) {
 		EphemeralBackendStorage: boolValue("REGISTRY_HUB_STATE_EPHEMERAL_BACKEND_STORAGE"),
 	}
 	cfg.InternalToken = os.Getenv("REGISTRY_HUB_INTERNAL_TOKEN")
-	cfg.GCMode = strings.ToLower(value("REGISTRY_HUB_GC_MODE", "disabled"))
-	cfg.GCExecutable = os.Getenv("REGISTRY_HUB_GC_EXECUTABLE")
-	cfg.GCConfig = os.Getenv("REGISTRY_HUB_GC_CONFIG")
-	cfg.GCLifecycleExecutable = os.Getenv("REGISTRY_HUB_DISTRIBUTION_LIFECYCLE_EXECUTABLE")
-	cfg.GCLifecycleConfig = os.Getenv("REGISTRY_HUB_DISTRIBUTION_LIFECYCLE_CONFIG")
-	cfg.GCImage = os.Getenv("REGISTRY_HUB_GC_JOB_IMAGE")
-	imagePullSecrets, imagePullSecretsErr := loadJSON[[]ImagePullSecretReference]("REGISTRY_HUB_GC_JOB_IMAGE_PULL_SECRETS")
-	cfg.GCImagePullSecrets = imagePullSecrets
-	if imagePullSecretsErr != nil {
-		parseErrors = errors.Join(parseErrors, imagePullSecretsErr)
-	}
-	cfg.GCConfigMap = os.Getenv("REGISTRY_HUB_GC_JOB_CONFIGMAP")
-	cfg.GCConfigDigest = os.Getenv("REGISTRY_HUB_GC_JOB_CONFIG_DIGEST")
-	cfg.GCEnvSecret = os.Getenv("REGISTRY_HUB_GC_JOB_ENV_SECRET")
-	cfg.GCConfigKey = value("REGISTRY_HUB_GC_JOB_CONFIG_KEY", "config.yml")
-	cfg.GCStoragePVC = os.Getenv("REGISTRY_HUB_GC_JOB_STORAGE_PVC")
-	cfg.GCServiceAccount = os.Getenv("REGISTRY_HUB_GC_JOB_SERVICE_ACCOUNT")
-	cfg.GCNamespace = os.Getenv("POD_NAMESPACE")
-	cfg.GCUniqueWriterConfirmed = strings.EqualFold(os.Getenv("REGISTRY_HUB_GC_UNIQUE_WRITER_CONFIRMED"), "true")
-	cfg.GCUploadPurgingDisabled = strings.EqualFold(os.Getenv("REGISTRY_HUB_GC_UPLOAD_PURGING_DISABLED"), "true")
+	parseErrors = errors.Join(parseErrors, loadGCConfig(&cfg))
 	cfg.DistributionCA = value("REGISTRY_HUB_DISTRIBUTION_CA", os.Getenv("REGISTRY_HUB_DISTRIBUTION_CA_FILE"))
 	cfg.CatalogEnabled = strings.EqualFold(os.Getenv("REGISTRY_HUB_CATALOG_ENABLED"), "true")
 	objectBytes := intValue("REGISTRY_HUB_LIMIT_OBJECT_BYTES", 100<<30)
@@ -164,15 +144,10 @@ func Load() (Config, error) {
 		MaxUnanchoredDistributionBytes: intValue("REGISTRY_HUB_SOLIDIFICATION_MAX_UNANCHORED_DISTRIBUTION_BYTES", cfg.Limits.ClosureBytes),
 	}
 
-	endpoint := value("REGISTRY_HUB_DISTRIBUTION_ENDPOINT", "https://registry:5000")
-	parsed, err := url.Parse(endpoint)
-	if err != nil || parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" || parsed.Path != "" && parsed.Path != "/" || (parsed.Scheme != "https" && parsed.Scheme != "http") {
-		return cfg, errors.New("REGISTRY_HUB_DISTRIBUTION_ENDPOINT must be an absolute HTTP(S) URL")
+	var err error
+	if cfg.DistributionURL, err = loadDistributionURL(); err != nil {
+		return cfg, err
 	}
-	if parsed.Scheme != "https" && !strings.EqualFold(os.Getenv("REGISTRY_HUB_DISTRIBUTION_ALLOW_HTTP"), "true") {
-		return cfg, errors.New("Distribution HTTP requires REGISTRY_HUB_DISTRIBUTION_ALLOW_HTTP=true")
-	}
-	cfg.DistributionURL = parsed
 
 	var errList error
 	if cfg.DistributionRedirectEndpoints, err = loadJSON[[]string]("REGISTRY_HUB_DISTRIBUTION_REDIRECT_ENDPOINTS"); err != nil {
@@ -212,7 +187,21 @@ func Load() (Config, error) {
 	if errList != nil {
 		return cfg, errList
 	}
-	cfg.S3 = S3{
+	cfg.S3 = loadS3(intValue, secondsValue, replayMaxDiskBytes)
+	if parseErrors != nil {
+		return cfg, parseErrors
+	}
+	if cfg.RegistryInspection, err = loadRegistryInspection(cfg); err != nil {
+		return cfg, err
+	}
+	if err := cfg.Validate(); err != nil {
+		return cfg, err
+	}
+	return cfg, nil
+}
+
+func loadS3(intValue func(string, int64) int64, secondsValue func(string, int64) time.Duration, replayMaxDiskBytes int64) S3 {
+	return S3{
 		Endpoint:             os.Getenv("REGISTRY_HUB_S3_ENDPOINT"),
 		Region:               value("REGISTRY_HUB_S3_REGION", "us-east-1"),
 		Bucket:               os.Getenv("REGISTRY_HUB_S3_BUCKET"),
@@ -229,14 +218,4 @@ func Load() (Config, error) {
 		ReplayMaxDiskBytes:   replayMaxDiskBytes,
 		ReplayDirectory:      value("REGISTRY_HUB_S3_REPLAY_DIRECTORY", "/tmp/registry-hub-s3-replay"),
 	}
-	if parseErrors != nil {
-		return cfg, parseErrors
-	}
-	if cfg.RegistryInspection, err = loadRegistryInspection(cfg); err != nil {
-		return cfg, err
-	}
-	if err := cfg.Validate(); err != nil {
-		return cfg, err
-	}
-	return cfg, nil
 }

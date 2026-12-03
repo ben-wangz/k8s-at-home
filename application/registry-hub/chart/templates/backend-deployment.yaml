@@ -128,6 +128,10 @@ spec:
               value: {{ include "registry-hub.registryImage" . | quote }}
             - name: REGISTRY_HUB_GC_JOB_IMAGE_PULL_SECRETS
               value: {{ toJson .Values.imagePullSecrets | quote }}
+            {{- if .Values.gc.enabled }}
+            - name: REGISTRY_HUB_GC_JOB_RESOURCES
+              value: {{ include "registry-hub.gcResourcesJSON" . | quote }}
+            {{- end }}
             - name: REGISTRY_HUB_GC_JOB_CONFIGMAP
               value: {{ include "registry-hub.fullname" . }}-registry-config
             - name: REGISTRY_HUB_GC_JOB_CONFIG_KEY
@@ -302,8 +306,9 @@ spec:
             {{- include "common.tplvalues.render" (dict "value" . "context" $) | nindent 12 }}
             {{- end }}
           {{- end }}
-          resources:
-            {{- toYaml .Values.backend.resources | nindent 12 }}
+          {{- with include "registry-hub.backendResources" . }}
+          resources: {{- . | nindent 12 }}
+          {{- end }}
           securityContext:
             {{- toYaml .Values.securityContext | nindent 12 }}
           startupProbe:

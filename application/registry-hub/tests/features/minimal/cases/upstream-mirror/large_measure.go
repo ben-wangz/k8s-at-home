@@ -74,7 +74,7 @@ func measureLargeLayer(run *mirrorRun, mib int) (result map[string]any, runErr e
 	if err := largeEvidence(ctx, environment, prefix+"-before-cache"); err != nil {
 		return nil, err
 	}
-	if err := requireLargeReadSource(environment, prefix+"-before-cold", prefix+"-before-cache", "upstream"); err != nil {
+	if err := requireLargeReadSource(ctx, environment, prefix+"-before-cold", prefix+"-before-cache", "upstream"); err != nil {
 		return nil, err
 	}
 	cachedSeconds, err := read("cached-client")
@@ -87,7 +87,7 @@ func measureLargeLayer(run *mirrorRun, mib int) (result map[string]any, runErr e
 	if err := largeEvidence(ctx, environment, prefix+"-before-release"); err != nil {
 		return nil, err
 	}
-	if err := requireLargeReadSource(environment, prefix+"-before-cache", prefix+"-before-release", "cache"); err != nil {
+	if err := requireLargeReadSource(ctx, environment, prefix+"-before-cache", prefix+"-before-release", "cache"); err != nil {
 		return nil, err
 	}
 	released := time.Now().UTC()
@@ -129,7 +129,7 @@ func measureLargeLayer(run *mirrorRun, mib int) (result map[string]any, runErr e
 	if err := largeEvidence(ctx, environment, prefix+"-after-distribution"); err != nil {
 		return nil, err
 	}
-	if err := requireLargeReadSource(environment, prefix+"-anchored", prefix+"-after-distribution", "local"); err != nil {
+	if err := requireLargeReadSource(ctx, environment, prefix+"-anchored", prefix+"-after-distribution", "local"); err != nil {
 		return nil, err
 	}
 	return map[string]any{

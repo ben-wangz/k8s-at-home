@@ -131,8 +131,9 @@ spec:
               value: {{ include "registry-hub.adminInitScope" . | sha256sum | quote }}
             - name: REGISTRY_HUB_INIT_ADMIN_KEY
               value: {{ ternary .Values.backend.adminAuth.key "" $admin | quote }}
-          resources:
-            {{- toYaml .Values.backend.resources | nindent 12 }}
+          {{- with include "registry-hub.containerResources" (dict "config" .Values.initialization.job) }}
+          resources: {{- . | nindent 12 }}
+          {{- end }}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

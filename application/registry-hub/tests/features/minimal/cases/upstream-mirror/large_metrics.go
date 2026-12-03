@@ -1,32 +1,60 @@
 package upstreammirror
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/ben-wangz/registry-hub-tests/internal/testkit"
 )
 
-func requireLargeReadSource(environment testkit.CaseContext, before, after, source string) error {
-	values := make([]float64, 0, 2)
-	for _, phase := range []string{before, after} {
-		body, err := os.ReadFile(filepath.Join(environment.OutputDir, phase+"-metrics.txt"))
+func requireLargeReadSource(ctx context.Context, environment testkit.CaseContext, before, after, source string) error {
+	baseline, err := os.ReadFile(filepath.Join(environment.OutputDir, before+"-metrics.txt"))
+	if err != nil {
+		return err
+	}
+	initial, err := largeBlobReadCounter(string(baseline), source)
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(environment.OutputDir, after+"-metrics.txt")
+	body, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	bounded, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	for {
+		current, err := largeBlobReadCounter(string(body), source)
 		if err != nil {
 			return err
 		}
-		value, err := largeBlobReadCounter(string(body), source)
+		delta := current - initial
+		switch delta {
+		case 1:
+			return nil
+		case 0:
+			// The client can finish reading before the server records the completed request.
+			select {
+			case <-bounded.Done():
+				return fmt.Errorf("expected one %s blob GET between %s and %s, observed 0: %w", source, before, after, bounded.Err())
+			case <-time.After(250 * time.Millisecond):
+			}
+		default:
+			return fmt.Errorf("expected one %s blob GET between %s and %s, observed %.0f", source, before, after, delta)
+		}
+		body, err = readLatencyEvidence(bounded, environment, "/metrics")
 		if err != nil {
 			return err
 		}
-		values = append(values, value)
+		if err := os.WriteFile(path, body, 0600); err != nil {
+			return err
+		}
 	}
-	if delta := values[1] - values[0]; delta != 1 {
-		return fmt.Errorf("expected one %s blob GET between %s and %s, observed %.0f", source, before, after, delta)
-	}
-	return nil
 }
 
 func largeBlobReadCounter(body, source string) (float64, error) {

@@ -88,6 +88,16 @@ The AWS SDK uses its Standard retryer by default: three total API attempts with 
 
 For client authentication and catalog, use the respective settings from their shared test file. For upstream features, inject only the corresponding configuration into your Secret. The [chart defaults](../chart/values.yaml) also define Ingress/TLS, PVC sizing, image pull Secrets, resources, and scheduling options.
 
+Container resource settings follow the Bitnami Common convention. A non-empty `resources` map takes precedence over `resourcesPreset`. Set `resourcesPreset: none` with an empty `resources` map to omit resource settings for a container.
+
+| Helm values section | Default preset |
+| --- | --- |
+| `backend` | `medium` |
+| `registry`, `gc` | `small` |
+| `initialization.job`, `initialization.waitInternal`, `initialization.waitAdmin`, `postgresql.primary` | `nano` |
+
+The initialization Job has independent settings under `initialization.job`. The waiting init containers use CPU and memory from their presets. The Backend and Registry presets omit the preset ephemeral-storage request and limit when a data volume uses `emptyDir`, including Backend S3 replay. Specify an explicit `resources` map to set your own ephemeral-storage budget. Size the limit to cover the data volume and container logs.
+
 ## Extensions
 
 Use `backend.extraEnvVars` and `registry.extraEnvVars` for additional container environment entries. Use the corresponding `extraEnvVarsSecret` setting to load environment variables from a Secret. `backend.extraEnvFrom` also accepts additional Secret or ConfigMap references. Add extra Kubernetes resources with the chart-level `extraDeploy` list.

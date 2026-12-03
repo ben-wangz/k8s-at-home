@@ -138,7 +138,7 @@ app.kubernetes.io/component: registry
   "image" (include "registry-hub.backendImage" .)
   "pullPolicy" .Values.backend.image.pullPolicy
   "pullSecrets" .Values.imagePullSecrets
-  "resources" .Values.backend.resources
+  "resources" (include "registry-hub.containerResources" (dict "config" .Values.initialization.job) | fromYaml)
   "podSecurityContext" .Values.podSecurityContext -}}
 {{- $suffix := toJson $identity | sha256sum | trunc 10 -}}
 {{- printf "%s-init-%s" (include "registry-hub.fullname" . | trunc 38 | trimSuffix "-") $suffix | trunc 63 | trimSuffix "-" -}}
@@ -159,6 +159,9 @@ app.kubernetes.io/component: registry
       value: "admin-v1"
     - name: REGISTRY_HUB_INIT_WAIT_TIMEOUT_SECONDS
       value: "600"
+  {{- with include "registry-hub.containerResources" (dict "config" .Values.initialization.waitAdmin "omitEphemeralStorage" true) }}
+  resources: {{- . | nindent 4 }}
+  {{- end }}
   volumeMounts:
     - name: admin-initialization-record
       mountPath: /var/run/registry-hub-admin-initialization
@@ -206,6 +209,9 @@ app.kubernetes.io/component: registry
       value: {{ include "registry-hub.internalInitScope" . | sha256sum | quote }}
     - name: REGISTRY_HUB_INIT_WAIT_TIMEOUT_SECONDS
       value: "600"
+  {{- with include "registry-hub.containerResources" (dict "config" .Values.initialization.waitInternal "omitEphemeralStorage" true) }}
+  resources: {{- . | nindent 4 }}
+  {{- end }}
   volumeMounts:
     - name: internal-initialization-record
       mountPath: /var/run/registry-hub-initialization

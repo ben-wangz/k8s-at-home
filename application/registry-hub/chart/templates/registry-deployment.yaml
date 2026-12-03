@@ -64,8 +64,9 @@ spec:
                 name: {{ include "common.tplvalues.render" (dict "value" .Values.registry.extraEnvVarsSecret "context" $) }}
             {{- end }}
           {{- end }}
-          resources:
-            {{- toYaml .Values.registry.resources | nindent 12 }}
+          {{- with include "registry-hub.registryResources" . }}
+          resources: {{- . | nindent 12 }}
+          {{- end }}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

@@ -106,6 +106,7 @@ func TestValidateGCJobRejectsMutatedExecutionConfiguration(t *testing.T) {
 func TestMakeGCJobUsesSingleAttemptAndConfiguredStorage(t *testing.T) {
 	cfg := config.Config{
 		GCImage:          "registry:3.1.2",
+		GCResources:      config.GCJobResources{Requests: map[string]string{"cpu": "500m", "memory": "512Mi"}, Limits: map[string]string{"cpu": "750m", "memory": "768Mi"}},
 		GCConfigMap:      "registry-config",
 		GCConfigKey:      "config.yml",
 		GCStoragePVC:     "registry-data",
@@ -125,6 +126,18 @@ func TestMakeGCJobUsesSingleAttemptAndConfiguredStorage(t *testing.T) {
 	container := podSpec["containers"].([]map[string]any)[0]
 	if got := container["image"]; got != cfg.GCImage {
 		t.Errorf("GC image = %v, want %s", got, cfg.GCImage)
+	}
+	data, err := json.Marshal(container["resources"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var resources map[string]map[string]string
+	if err := json.Unmarshal(data, &resources); err != nil {
+		t.Fatal(err)
+	}
+	if resources["requests"]["cpu"] != "500m" || resources["requests"]["memory"] != "512Mi" ||
+		resources["limits"]["cpu"] != "750m" || resources["limits"]["memory"] != "768Mi" {
+		t.Errorf("GC resources = %v, want configured requests and limits", resources)
 	}
 	if !jsonValuesEqual(container["command"], []string{"/bin/registry"}) {
 		t.Errorf("GC command = %v, want /bin/registry", container["command"])

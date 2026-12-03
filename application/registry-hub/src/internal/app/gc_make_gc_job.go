@@ -23,10 +23,19 @@ func makeGCJob(cfg config.Config, name string) kubeJob {
 	if serviceAccount == "" {
 		serviceAccount = "default"
 	}
+	container := map[string]any{
+		"name": "gc", "image": cfg.GCImage, "imagePullPolicy": "IfNotPresent",
+		"command": []string{"/bin/registry"}, "args": []string{"garbage-collect", "/etc/distribution/config.yml"},
+		"volumeMounts": mounts, "envFrom": gcJobEnvFrom(cfg.GCEnvSecret),
+		"securityContext": map[string]any{"allowPrivilegeEscalation": false, "readOnlyRootFilesystem": true, "capabilities": map[string]any{"drop": []string{"ALL"}}},
+	}
+	if len(cfg.GCResources.Requests) > 0 || len(cfg.GCResources.Limits) > 0 {
+		container["resources"] = cfg.GCResources
+	}
 	podSpec := map[string]any{
 		"restartPolicy": "Never", "serviceAccountName": serviceAccount, "automountServiceAccountToken": false,
 		"securityContext": map[string]any{"runAsNonRoot": true, "runAsUser": 1000, "runAsGroup": 1000, "fsGroup": 1000},
-		"containers":      []map[string]any{{"name": "gc", "image": cfg.GCImage, "imagePullPolicy": "IfNotPresent", "command": []string{"/bin/registry"}, "args": []string{"garbage-collect", "/etc/distribution/config.yml"}, "volumeMounts": mounts, "envFrom": gcJobEnvFrom(cfg.GCEnvSecret), "securityContext": map[string]any{"allowPrivilegeEscalation": false, "readOnlyRootFilesystem": true, "capabilities": map[string]any{"drop": []string{"ALL"}}}}},
+		"containers":      []map[string]any{container},
 		"volumes":         append(volumes, map[string]any{"name": "tmp", "emptyDir": map[string]any{}}),
 	}
 	if len(cfg.GCImagePullSecrets) > 0 {

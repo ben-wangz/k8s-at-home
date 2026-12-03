@@ -46,21 +46,28 @@ func captureLatencyEvidence(ctx context.Context, environment testkit.CaseContext
 	bounded, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	for name, path := range map[string]string{"metrics": "/metrics", "workers": "/api/v1/workers"} {
-		response, err := support.AdminRequest(bounded, environment, http.MethodGet, path, nil, nil)
+		body, err := readLatencyEvidence(bounded, environment, path)
 		if err != nil {
 			return err
-		}
-		body, readErr := io.ReadAll(io.LimitReader(response.Body, 8<<20))
-		closeErr := response.Body.Close()
-		if readErr != nil || closeErr != nil {
-			return errors.Join(readErr, closeErr)
-		}
-		if response.StatusCode != http.StatusOK {
-			return fmt.Errorf("latency %s evidence returned %s", name, response.Status)
 		}
 		if err := os.WriteFile(filepath.Join(environment.OutputDir, phase+"-"+name+".txt"), body, 0600); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func readLatencyEvidence(ctx context.Context, environment testkit.CaseContext, path string) ([]byte, error) {
+	response, err := support.AdminRequest(ctx, environment, http.MethodGet, path, nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	body, readErr := io.ReadAll(io.LimitReader(response.Body, 8<<20))
+	if err := errors.Join(readErr, response.Body.Close()); err != nil {
+		return nil, err
+	}
+	if response.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("latency evidence %s returned %s", path, response.Status)
+	}
+	return body, nil
 }

@@ -80,6 +80,18 @@ func value(name, fallback string) string {
 	return fallback
 }
 
+func loadDistributionURL() (*url.URL, error) {
+	endpoint, err := url.Parse(value("REGISTRY_HUB_DISTRIBUTION_ENDPOINT", "https://registry:5000"))
+	if err != nil || endpoint.Host == "" || endpoint.User != nil || endpoint.RawQuery != "" || endpoint.Fragment != "" ||
+		endpoint.Path != "" && endpoint.Path != "/" || (endpoint.Scheme != "https" && endpoint.Scheme != "http") {
+		return nil, errors.New("REGISTRY_HUB_DISTRIBUTION_ENDPOINT must be an absolute HTTP(S) URL")
+	}
+	if endpoint.Scheme != "https" && !strings.EqualFold(os.Getenv("REGISTRY_HUB_DISTRIBUTION_ALLOW_HTTP"), "true") {
+		return nil, errors.New("Distribution HTTP requires REGISTRY_HUB_DISTRIBUTION_ALLOW_HTTP=true")
+	}
+	return endpoint, nil
+}
+
 func validateAuthority(authority string) error {
 	return route.ValidateAuthority(authority)
 }

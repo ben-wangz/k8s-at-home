@@ -14,7 +14,7 @@ backend:
   image:
     registry: ghcr.io
     repository: ben-wangz/k8s-at-home-registry-hub-backend
-    tag: 0.2.36
+    tag: 0.2.37
     digest: ""
     pullPolicy: IfNotPresent
   serviceAccount:
@@ -89,13 +89,8 @@ backend:
   extraEnvFrom: []
   extraVolumes: []
   extraVolumeMounts: []
-  resources:
-    requests:
-      cpu: 100m
-      memory: 128Mi
-    limits:
-      cpu: "2"
-      memory: 2Gi
+  resourcesPreset: medium
+  resources: {}
   persistence:
     enabled: true
     existingClaim: ""
@@ -150,13 +145,19 @@ registry:
       caKey: ca.crt
   extraEnvVars: []
   extraEnvVarsSecret: ""
-  resources:
-    requests:
-      cpu: 100m
-      memory: 128Mi
-    limits:
-      cpu: "2"
-      memory: 4Gi
+  resourcesPreset: small
+  resources: {}
+
+initialization:
+  job:
+    resourcesPreset: nano
+    resources: {}
+  waitInternal:
+    resourcesPreset: nano
+    resources: {}
+  waitAdmin:
+    resourcesPreset: nano
+    resources: {}
 
 storage:
   backend: filesystem
@@ -200,6 +201,8 @@ postgresql:
     username: registry_hub
     database: registry_hub
   primary:
+    resourcesPreset: nano
+    resources: {}
     persistence:
       enabled: true
       size: 10Gi
@@ -208,6 +211,8 @@ gc:
   enabled: false
   uniqueWriterConfirmed: false
   serviceAccountName: ""
+  resourcesPreset: small
+  resources: {}
 
 networkPolicy:
   enabled: true
