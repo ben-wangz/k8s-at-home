@@ -13,6 +13,7 @@ This project is to develop and maintain k8s applications at home.
 * [codespace](application/codespace/README.md)
 * [sub2api](application/sub2api/chart/README.md)
 * [git-repo-backup](application/git-repo-backup/README.md)
+* [openmausbot](application/openmausbot/README.md)
 
 ## contributing
 

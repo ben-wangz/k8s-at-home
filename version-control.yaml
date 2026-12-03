@@ -30,6 +30,9 @@ apps:
   - name: git-repo-backup
     type: chart
     path: application/git-repo-backup/chart
+  - name: openmausbot
+    type: chart
+    path: application/openmausbot/chart
   - name: sshpiper
     type: chart
     path: application/sshpiper/chart

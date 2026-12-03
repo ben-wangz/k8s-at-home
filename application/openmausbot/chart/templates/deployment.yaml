@@ -1,0 +1,204 @@
+{{- $name := include "common.names.fullname" . -}}
+{{- $seedProviders := and .Values.magpie.enabled .Values.magpie.providers.existingSecret -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "openmausbot.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels:
+      {{- include "openmausbot.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "openmausbot.selectorLabels" . | nindent 8 }}
+      annotations:
+        checksum/caddy: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum | quote }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        # Caddy matches the server UID so it can connect to the server-owned socket.
+        runAsUser: 1001
+        runAsGroup: 1001
+        fsGroup: 65532
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- include "common.tplvalues.render" (dict "value" . "context" $) | nindent 8 }}
+      {{- end }}
+      {{- if $seedProviders }}
+      initContainers:
+        - name: magpie-seed
+          image: {{ include "common.images.image" (dict "imageRoot" .Values.magpie.image "global" .Values.global) | quote }}
+          imagePullPolicy: {{ .Values.magpie.image.pullPolicy }}
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              umask 077
+              mkdir -p /config/magpie
+              provider_file=$(mktemp /config/magpie/.providers.XXXXXX)
+              trap 'rm -f "$provider_file"' EXIT
+              cat /provider-secret/providers.json > "$provider_file"
+              mv -f "$provider_file" /config/magpie/providers.json
+          securityContext:
+            {{- include "openmausbot.magpieSecurityContext" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.magpie.resources | nindent 12 }}
+          volumeMounts:
+            - name: magpie-config
+              mountPath: /config
+            - name: magpie-providers
+              mountPath: /provider-secret
+              readOnly: true
+      {{- end }}
+      containers:
+        - name: server
+          image: {{ include "common.images.image" (dict "imageRoot" .Values.server.image "global" .Values.global "chart" .Chart) | quote }}
+          imagePullPolicy: {{ .Values.server.image.pullPolicy }}
+          env:
+            - name: OMB_LAN
+              value: "0"
+            - name: OMB_TUNNEL_SOCKET
+              value: /run/openmausbot/http.sock
+            - name: OMB_PUBLIC_URL
+              {{- if .Values.ingress.enabled }}
+              value: {{ printf "https://%s" .Values.ingress.host | quote }}
+              {{- else }}
+              value: "http://127.0.0.1:8080"
+              {{- end }}
+            - name: OMB_CLI_PREFIX
+              value: {{ printf "kubectl -n %s exec deployment/%s -c server -- openmausbot" .Release.Namespace $name | quote }}
+            - name: OMB_TURNS_MAX_RUNNING
+              value: {{ .Values.server.turnsMaxRunning | quote }}
+            - name: OMB_BROWSER_MAX_RUNNING
+              value: {{ .Values.server.browserMaxRunning | quote }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            {{- toYaml .Values.server.resources | nindent 12 }}
+          startupProbe:
+            exec:
+              command: ["curl", "-fsS", "--max-time", "2", "http://127.0.0.1:8799/api/health"]
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 60
+          livenessProbe:
+            exec:
+              command: ["curl", "-fsS", "--max-time", "2", "http://127.0.0.1:8799/api/health"]
+            periodSeconds: 15
+            timeoutSeconds: 3
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: socket
+              mountPath: /run/openmausbot
+        - name: caddy
+          image: {{ include "common.images.image" (dict "imageRoot" .Values.caddy.image "global" .Values.global) | quote }}
+          imagePullPolicy: {{ .Values.caddy.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - name: http
+              containerPort: 8080
+          resources:
+            {{- toYaml .Values.caddy.resources | nindent 12 }}
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+          volumeMounts:
+            - name: caddyfile
+              mountPath: /etc/caddy/Caddyfile
+              subPath: Caddyfile
+              readOnly: true
+            - name: socket
+              mountPath: /run/openmausbot
+              readOnly: true
+            - name: caddy-data
+              mountPath: /data
+        {{- if .Values.magpie.enabled }}
+        - name: magpie
+          image: {{ include "common.images.image" (dict "imageRoot" .Values.magpie.image "global" .Values.global) | quote }}
+          imagePullPolicy: {{ .Values.magpie.image.pullPolicy }}
+          {{- if .Values.magpie.web.enabled }}
+          args: ["web", "--addr", "127.0.0.1:3430", "--no-open"]
+          {{- end }}
+          env:
+            - name: MAGPIE_ADDR
+              value: "127.0.0.1:3425"
+            - name: DO_NOT_TRACK
+              value: "1"
+            {{- if .Values.magpie.web.enabled }}
+            - name: MAGPIE_WEB_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "magpie.web.existingSecret is required when the magpie Web UI is enabled" .Values.magpie.web.existingSecret | quote }}
+                  key: {{ required "magpie.web.key is required when the magpie Web UI is enabled" .Values.magpie.web.key | quote }}
+            {{- end }}
+          securityContext:
+            {{- include "openmausbot.magpieSecurityContext" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.magpie.resources | nindent 12 }}
+          readinessProbe:
+            exec:
+              command: ["magpie", "healthcheck"]
+            periodSeconds: 5
+            timeoutSeconds: 3
+          volumeMounts:
+            - name: magpie-config
+              mountPath: /config
+        {{- end }}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ default (printf "%s-data" $name) .Values.server.persistence.existingClaim | quote }}
+        - name: socket
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
+        - name: caddyfile
+          configMap:
+            name: {{ $name }}-caddy
+        - name: caddy-data
+          emptyDir: {}
+        {{- if .Values.magpie.enabled }}
+        - name: magpie-config
+          persistentVolumeClaim:
+            claimName: {{ default (printf "%s-magpie" $name) .Values.magpie.persistence.existingClaim | quote }}
+        {{- end }}
+        {{- if $seedProviders }}
+        - name: magpie-providers
+          secret:
+            secretName: {{ .Values.magpie.providers.existingSecret | quote }}
+            defaultMode: 0440
+            items:
+              - key: {{ required "magpie.providers.key is required when using a provider Secret" .Values.magpie.providers.key | quote }}
+                path: providers.json
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

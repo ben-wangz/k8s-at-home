@@ -1,0 +1,43 @@
+{{- if and .Values.ingress.enabled (empty .Values.caddy.trustedProxyCIDRs) }}
+{{- fail "caddy.trustedProxyCIDRs must identify the Ingress proxies when Ingress is enabled" }}
+{{- end }}
+{{- $trustedProxies := join " " .Values.caddy.trustedProxyCIDRs }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "common.names.fullname" . }}-caddy
+  labels:
+    {{- include "openmausbot.labels" . | nindent 4 }}
+data:
+  Caddyfile: |
+    {
+      admin off
+      persist_config off
+      {{- if .Values.ingress.enabled }}
+      servers {
+        trusted_proxies static {{ $trustedProxies }}
+        trusted_proxies_strict
+        client_ip_headers X-Forwarded-For
+      }
+      {{- end }}
+    }
+
+    :8080 {
+      route {
+        vars scheme http
+        {{- if .Values.ingress.enabled }}
+        @ingress_https {
+          host {{ required "ingress.host is required when Ingress is enabled" .Values.ingress.host }}
+          remote_ip {{ $trustedProxies }}
+          header X-Forwarded-Proto https
+        }
+        vars @ingress_https scheme https
+        {{- end }}
+        reverse_proxy unix//run/openmausbot/http.sock {
+          header_up X-Forwarded-Proto {http.vars.scheme}
+          header_up X-Forwarded-For {client_ip}
+          header_up -Accept-Encoding
+          flush_interval -1
+        }
+      }
+    }

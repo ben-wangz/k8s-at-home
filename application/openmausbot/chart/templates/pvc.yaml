@@ -1,0 +1,27 @@
+{{- $name := include "common.names.fullname" . -}}
+{{- $claims := dict "data" .Values.server.persistence -}}
+{{- if .Values.magpie.enabled -}}
+{{- $_ := set $claims "magpie" .Values.magpie.persistence -}}
+{{- end -}}
+{{- range $suffix, $persistence := $claims }}
+{{- if not $persistence.existingClaim }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $name }}-{{ $suffix }}
+  labels:
+    {{- include "openmausbot.labels" $ | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes:
+    {{- toYaml $persistence.accessModes | nindent 4 }}
+  resources:
+    requests:
+      storage: {{ $persistence.size | quote }}
+  {{- with include "common.storage.class" (dict "persistence" $persistence "global" $.Values.global) }}
+  {{- . | nindent 2 }}
+  {{- end }}
+{{- end }}
+{{- end }}

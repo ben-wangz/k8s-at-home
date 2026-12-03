@@ -1,0 +1,19 @@
+apiVersion: v2
+name: openmausbot
+version: 0.1.0
+appVersion: "v0.1.192"
+description: A single-user OpenMausBot workspace with browser access
+type: application
+keywords:
+  - openmausbot
+  - agents
+dependencies:
+  - name: common
+    repository: oci://registry-1.docker.io/bitnamicharts
+    tags:
+      - bitnami-common
+    version: 2.x.x
+home: https://github.com/ben-wangz/k8s-at-home
+sources:
+  - https://github.com/ben-wangz/k8s-at-home/tree/main/application/openmausbot
+  - https://github.com/milind-soni/OpenMausBot

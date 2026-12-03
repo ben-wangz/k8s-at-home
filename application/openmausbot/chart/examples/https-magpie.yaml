@@ -1,0 +1,15 @@
+ingress:
+  enabled: true
+  host: maus.example.com
+  tls:
+    secretName: openmausbot-tls
+
+caddy:
+  trustedProxyCIDRs:
+    # Replace the example range with the Ingress proxies' source CIDRs.
+    - 192.0.2.0/24
+
+magpie:
+  enabled: true
+  providers:
+    existingSecret: magpie-providers

@@ -1,0 +1,94 @@
+nameOverride: ""
+fullnameOverride: ""
+global:
+  imageRegistry: ""
+  storageClass: ""
+  defaultStorageClass: ""
+commonLabels: {}
+imagePullSecrets: []
+
+server:
+  image:
+    registry: ghcr.io
+    repository: milind-soni/openmausbot
+    tag: ""
+    digest: ""
+    pullPolicy: IfNotPresent
+  turnsMaxRunning: 2
+  browserMaxRunning: 1
+  resources:
+    requests:
+      cpu: 250m
+      memory: 1Gi
+    limits:
+      memory: 4Gi
+  persistence:
+    existingClaim: ""
+    storageClass: ""
+    accessModes:
+      - ReadWriteOnce
+    size: 10Gi
+
+caddy:
+  image:
+    registry: docker.io
+    repository: library/caddy
+    tag: "2.10.2"
+    digest: ""
+    pullPolicy: IfNotPresent
+  trustedProxyCIDRs: []
+  resources:
+    requests:
+      cpu: 25m
+      memory: 32Mi
+    limits:
+      memory: 128Mi
+
+magpie:
+  enabled: false
+  image:
+    registry: ghcr.io
+    repository: yetone/magpie
+    tag: ""
+    digest: sha256:84701c7a5e509d442a9b534f3a038aecc8c3ad9e1214d7530e44523526066d39
+    pullPolicy: IfNotPresent
+  providers:
+    existingSecret: ""
+    key: providers.json
+  web:
+    enabled: false
+    existingSecret: ""
+    key: web-key
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 512Mi
+  persistence:
+    existingClaim: ""
+    storageClass: ""
+    accessModes:
+      - ReadWriteOnce
+    size: 2Gi
+
+service:
+  port: 80
+  annotations: {}
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  host: ""
+  tls:
+    secretName: ""
+
+networkPolicy:
+  enabled: false
+  ingressFrom: []
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+extraDeploy: []
