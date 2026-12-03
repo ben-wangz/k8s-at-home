@@ -209,9 +209,11 @@ func TestConditionalValidatorsSurviveRedirectAndPreserveNotModifiedResponse(t *t
 }
 
 func TestSafeRequestHeadersUsesAllowlist(t *testing.T) {
+	const validator = `"cached-etag"`
 	got := safeRequestHeaders(http.Header{
 		"Accept":              {"application/vnd.oci.image.manifest.v1+json"},
 		"Range":               {"bytes=0-3"},
+		"If-Range":            {validator},
 		"If-None-Match":       {"\"etag\""},
 		"If-Modified-Since":   {"Wed, 21 Oct 2015 07:28:00 GMT"},
 		"Authorization":       {"Bearer caller-secret"},
@@ -223,6 +225,9 @@ func TestSafeRequestHeadersUsesAllowlist(t *testing.T) {
 		if got.Get(name) == "" {
 			t.Errorf("allowed header %s was dropped", name)
 		}
+	}
+	if got.Get("If-Range") != validator {
+		t.Errorf("If-Range = %q, want %q", got.Get("If-Range"), validator)
 	}
 	for _, name := range []string{"Authorization", "Cookie", "Proxy-Authorization", "X-Internal"} {
 		if got.Get(name) != "" {

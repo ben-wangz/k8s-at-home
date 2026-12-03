@@ -108,7 +108,7 @@ func (c *Client) obtainToken(ctx context.Context, authority, repository string, 
 
 func safeRequestHeaders(source http.Header) http.Header {
 	result := make(http.Header)
-	for _, name := range []string{"Accept", "Range", "If-None-Match", "If-Modified-Since"} {
+	for _, name := range []string{"Accept", "Range", "If-Range", "If-None-Match", "If-Modified-Since"} {
 		for _, value := range source.Values(name) {
 			result.Add(name, value)
 		}
