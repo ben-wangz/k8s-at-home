@@ -65,6 +65,9 @@ magpie:
   providers:
     existingSecret: ""
     key: providers.json
+    revision: ""
+  openAICompat:
+    enabled: false
   extraEnvVars: []
   extraEnvVarsCM: ""
   extraEnvVarsSecret: ""

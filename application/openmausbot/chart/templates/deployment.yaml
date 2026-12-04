@@ -1,4 +1,20 @@
 {{- $name := include "common.names.fullname" . -}}
+{{- if and .Values.magpie.enabled (not (semverCompare ">=1.29.0-0" .Capabilities.KubeVersion.Version)) -}}
+{{- fail "magpie.enabled requires Kubernetes 1.29 or newer with native sidecar containers enabled" -}}
+{{- end -}}
+{{- $magpieExtraEnv := list -}}
+{{- if and .Values.magpie.enabled .Values.magpie.extraEnvVars -}}
+{{- $bootstrapEnv := dict "MAGPIE_ADDR" "127.0.0.1:3425" "XDG_CONFIG_HOME" "/config" "XDG_CACHE_HOME" "/config/cache" -}}
+{{- range (include "common.tplvalues.render" (dict "value" .Values.magpie.extraEnvVars "context" $) | fromYamlArray) -}}
+{{- if hasKey $bootstrapEnv .name -}}
+{{- if ne (.value | toString) (get $bootstrapEnv .name) -}}
+{{- fail (printf "magpie.extraEnvVars cannot override %s because Magpie and its init containers share this setting" .name) -}}
+{{- end -}}
+{{- else -}}
+{{- $magpieExtraEnv = append $magpieExtraEnv . -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -19,6 +35,9 @@ spec:
         {{- include "openmausbot.selectorLabels" . | nindent 8 }}
       annotations:
         checksum/caddy: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum | quote }}
+        {{- if and .Values.magpie.enabled .Values.magpie.providers.revision }}
+        openmausbot.k8s-at-home/magpie-providers-revision: {{ .Values.magpie.providers.revision | quote }}
+        {{- end }}
     spec:
       automountServiceAccountToken: false
       securityContext:
@@ -37,27 +56,57 @@ spec:
       {{- if .Values.magpie.enabled }}
       initContainers:
         - name: magpie-seed
-          image: {{ include "common.images.image" (dict "imageRoot" .Values.magpie.image "global" .Values.global) | quote }}
-          imagePullPolicy: {{ .Values.magpie.image.pullPolicy }}
-          command: ["/bin/sh", "-ec"]
+          {{- include "openmausbot.magpieContainer" . | nindent 10 }}
+          command: ["node", "--input-type=module", "-e"]
           args:
             - |
-              umask 077
-              mkdir -p /config/magpie
-              provider_file=$(mktemp /config/magpie/.providers.XXXXXX)
-              trap 'rm -f "$provider_file"' EXIT
-              cat /provider-secret/providers.json > "$provider_file"
-              mv -f "$provider_file" /config/magpie/providers.json
-          securityContext:
-            {{- include "openmausbot.magpieSecurityContext" . | nindent 12 }}
-          resources:
-            {{- toYaml .Values.magpie.resources | nindent 12 }}
+              {{- .Files.Get "files/magpie-bootstrap.mjs" | nindent 14 }}
+            - seed
+          env:
+            {{- include "openmausbot.magpieEnvironment" . | nindent 12 }}
           volumeMounts:
             - name: magpie-config
               mountPath: /config
             - name: magpie-providers
               mountPath: /provider-secret
               readOnly: true
+        - name: magpie
+          {{- include "openmausbot.magpieContainer" . | nindent 10 }}
+          restartPolicy: Always
+          env:
+            {{- include "openmausbot.magpieEnvironment" . | nindent 12 }}
+            {{- with $magpieExtraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- with (include "openmausbot.extraEnvFrom" (dict "component" .Values.magpie "context" $)) }}
+          {{- . | nindent 10 }}
+          {{- end }}
+          startupProbe:
+            exec:
+              command: ["magpie", "healthcheck"]
+            periodSeconds: 5
+            timeoutSeconds: 4
+            failureThreshold: 24
+          readinessProbe:
+            exec:
+              command: ["magpie", "healthcheck"]
+            periodSeconds: 5
+            timeoutSeconds: 4
+          volumeMounts:
+            - name: magpie-config
+              mountPath: /config
+        - name: magpie-catalog
+          {{- include "openmausbot.magpieContainer" . | nindent 10 }}
+          command: ["node", "--input-type=module", "-e"]
+          args:
+            - |
+              {{- .Files.Get "files/magpie-bootstrap.mjs" | nindent 14 }}
+            - wait
+          env:
+            {{- include "openmausbot.magpieEnvironment" . | nindent 12 }}
+          volumeMounts:
+            - name: magpie-config
+              mountPath: /config
       {{- end }}
       containers:
         - name: server
@@ -80,6 +129,20 @@ spec:
               value: {{ .Values.server.turnsMaxRunning | quote }}
             - name: OMB_BROWSER_MAX_RUNNING
               value: {{ .Values.server.browserMaxRunning | quote }}
+            {{- if and .Values.magpie.enabled .Values.magpie.openAICompat.enabled }}
+            {{- $explicitEnv := list }}
+            {{- range (include "common.tplvalues.render" (dict "value" .Values.server.extraEnvVars "context" $) | fromYamlArray) }}
+            {{- $explicitEnv = append $explicitEnv .name }}
+            {{- end }}
+            {{- if not (has "OPENAI_COMPAT_URL" $explicitEnv) }}
+            - name: OPENAI_COMPAT_URL
+              value: http://127.0.0.1:3425/v1
+            {{- end }}
+            {{- if not (has "OPENAI_COMPAT_API_KEY" $explicitEnv) }}
+            - name: OPENAI_COMPAT_API_KEY
+              value: magpie-openmausbot
+            {{- end }}
+            {{- end }}
             {{- with .Values.server.extraEnvVars }}
             {{- include "common.tplvalues.render" (dict "value" . "context" $) | nindent 12 }}
             {{- end }}
@@ -141,34 +204,6 @@ spec:
               readOnly: true
             - name: caddy-data
               mountPath: /data
-        {{- if .Values.magpie.enabled }}
-        - name: magpie
-          image: {{ include "common.images.image" (dict "imageRoot" .Values.magpie.image "global" .Values.global) | quote }}
-          imagePullPolicy: {{ .Values.magpie.image.pullPolicy }}
-          env:
-            - name: MAGPIE_ADDR
-              value: "127.0.0.1:3425"
-            - name: DO_NOT_TRACK
-              value: "1"
-            {{- with .Values.magpie.extraEnvVars }}
-            {{- include "common.tplvalues.render" (dict "value" . "context" $) | nindent 12 }}
-            {{- end }}
-          {{- with (include "openmausbot.extraEnvFrom" (dict "component" .Values.magpie "context" $)) }}
-          {{- . | nindent 10 }}
-          {{- end }}
-          securityContext:
-            {{- include "openmausbot.magpieSecurityContext" . | nindent 12 }}
-          resources:
-            {{- toYaml .Values.magpie.resources | nindent 12 }}
-          readinessProbe:
-            exec:
-              command: ["magpie", "healthcheck"]
-            periodSeconds: 5
-            timeoutSeconds: 3
-          volumeMounts:
-            - name: magpie-config
-              mountPath: /config
-        {{- end }}
       volumes:
         - name: data
           persistentVolumeClaim:

@@ -37,7 +37,7 @@ If your CNI enforces NetworkPolicy, you can set `networkPolicy.enabled` with `ne
 
 ## Optional magpie gateway
 
-The magpie sidecar runs as a model gateway on Pod loopback. To enable it, create a Secret in the Helm release namespace from a magpie-generated `providers.json` containing your API-key providers.
+The magpie sidecar runs as a model gateway on Pod loopback. It requires Kubernetes 1.29 or later with native sidecar containers enabled. To enable it, create a Secret in the Helm release namespace from a magpie-generated `providers.json` containing your API-key providers.
 
 ```sh
 kubectl -n openmausbot create secret generic magpie-providers \
@@ -45,7 +45,9 @@ kubectl -n openmausbot create secret generic magpie-providers \
   --dry-run=client -o yaml | kubectl -n openmausbot apply -f -
 ```
 
-Set `magpie.enabled=true` and `magpie.providers.existingSecret=magpie-providers`. The Secret key defaults to `providers.json` and can be selected with `magpie.providers.key`. The init container copies that key to `/config/magpie/providers.json` on the Pod's `emptyDir`. After changing the Secret, run `kubectl -n openmausbot rollout restart deployment/openmausbot` to import the updated file into the replacement Pod. The example values combine HTTPS Ingress with a provider Secret. Replace the hostname, TLS Secret name, and proxy CIDRs before using them. [Example values](chart/examples/https-magpie.yaml)
+Set `magpie.enabled=true` and `magpie.providers.existingSecret=magpie-providers`. The Secret key defaults to `providers.json` and can be selected with `magpie.providers.key`. The init container validates the file, copies it to `/config/magpie/providers.json` on the Pod's `emptyDir`, and refreshes eligible providers. OpenMausBot starts after the gateway lists a usable chat model. A failed refresh can be retried during initialization. To troubleshoot a Pod waiting for models, check the `magpie-seed` and `magpie-catalog` container logs. The example values combine HTTPS Ingress with a provider Secret. Replace the hostname, TLS Secret name, and proxy CIDRs before using them. [Example values](chart/examples/https-magpie.yaml)
+
+Enable `magpie.openAICompat.enabled` to set the workspace's OpenAI-compatible URL and key for the loopback gateway. This opt-in sets the workspace defaults through environment variables, which take precedence over settings saved in the UI or imported through `envFrom`. Explicit entries in `server.extraEnvVars` take precedence over these chart defaults. For manual setup, set the OpenAI-compatible provider's base URL to `http://127.0.0.1:3425/v1` and its key to `magpie-openmausbot` in OpenMausBot. For Claude Code, install the engine in OpenMausBot and add a Claude endpoint at `http://127.0.0.1:3425` using the same key and a model available through the Anthropic Messages API.
 
 Check the gateway and the available model IDs.
 
@@ -53,9 +55,10 @@ Check the gateway and the available model IDs.
 kubectl -n openmausbot exec deployment/openmausbot -c magpie -- magpie healthcheck
 kubectl -n openmausbot exec deployment/openmausbot -c server -- \
   curl -fsS http://127.0.0.1:3425/v1/models
+kubectl -n openmausbot exec deployment/openmausbot -c server -- openmausbot models --json
 ```
 
-In OpenMausBot, set the OpenAI-compatible provider's base URL to `http://127.0.0.1:3425/v1`, set the key to `magpie-openmausbot`, and select a model from the catalog. For Claude Code, install the engine in OpenMausBot and add a Claude endpoint at `http://127.0.0.1:3425` using the same key and a model available through the Anthropic Messages API.
+For GitOps rotation, update the Secret first and then change `magpie.providers.revision` to an opaque value such as `"2"`. This changes a Pod template annotation and triggers a rollout with a fresh catalog. For manual rotation, update the Secret and run `kubectl -n openmausbot rollout restart deployment/openmausbot`. If a controller watches the Secret and restarts the Deployment, configure GitOps reconciliation to preserve the controller's rollout annotation.
 
 ### Upgrading from chart 0.1.2
 
@@ -65,7 +68,7 @@ Whenever Kubernetes replaces the Pod, the Secret restores `providers.json` in a 
 
 ## Container environment and browser sandbox
 
-The `server`, `caddy`, and `magpie` sections each accept `extraEnvVars` as a list of Kubernetes environment variables. Use `extraEnvVarsCM` and `extraEnvVarsSecret` to import variables from an existing ConfigMap and Secret in the release namespace. Each section configures its main container.
+The `server`, `caddy`, and `magpie` sections each accept `extraEnvVars` as a list of Kubernetes environment variables. Use `extraEnvVarsCM` and `extraEnvVarsSecret` to import variables from an existing ConfigMap and Secret in the release namespace. Each section configures its main container. The chart manages `MAGPIE_ADDR`, `XDG_CONFIG_HOME`, and `XDG_CACHE_HOME` for Magpie and its init containers so they use the same gateway and files.
 
 The bundled Chrome uses its own sandbox by default. On nodes where this sandbox cannot start, set the following values to opt in to running Chrome with the container as its primary isolation boundary.
 

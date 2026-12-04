@@ -27,3 +27,23 @@ allowPrivilegeEscalation: false
 capabilities:
   drop: ["ALL"]
 {{- end -}}
+
+{{- define "openmausbot.magpieEnvironment" -}}
+- name: MAGPIE_ADDR
+  value: "127.0.0.1:3425"
+- name: XDG_CONFIG_HOME
+  value: /config
+- name: XDG_CACHE_HOME
+  value: /config/cache
+- name: DO_NOT_TRACK
+  value: "1"
+{{- end -}}
+
+{{- define "openmausbot.magpieContainer" -}}
+image: {{ include "common.images.image" (dict "imageRoot" .Values.magpie.image "global" .Values.global) | quote }}
+imagePullPolicy: {{ .Values.magpie.image.pullPolicy }}
+securityContext:
+  {{- include "openmausbot.magpieSecurityContext" . | nindent 2 }}
+resources:
+  {{- toYaml .Values.magpie.resources | nindent 2 }}
+{{- end -}}

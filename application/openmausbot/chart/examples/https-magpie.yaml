@@ -11,5 +11,7 @@ caddy:
 
 magpie:
   enabled: true
+  openAICompat:
+    enabled: true
   providers:
     existingSecret: magpie-providers
