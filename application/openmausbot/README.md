@@ -59,6 +59,34 @@ In OpenMausBot, set the OpenAI-compatible provider's base URL to `http://127.0.0
 
 To manage magpie in a browser, enable `magpie.web.enabled` and set `magpie.web.existingSecret` to a Secret containing the Web UI key under `magpie.web.key`. Use `kubectl -n openmausbot port-forward deployment/openmausbot 3430:3430` and open magpie's Web UI link through that forward. The Web UI binds to Pod loopback. [magpie Web UI](https://usemagpie.ai/docs/docker#web)
 
+## Container environment and browser sandbox
+
+The `server`, `caddy`, and `magpie` sections each accept `extraEnvVars` as a list of Kubernetes environment variables. Use `extraEnvVarsCM` and `extraEnvVarsSecret` to import variables from an existing ConfigMap and Secret in the release namespace. Each section configures its main container.
+
+The bundled Chrome uses its own sandbox by default. On nodes where this sandbox cannot start, set the following values to opt in to running Chrome with the container as its primary isolation boundary.
+
+```yaml
+server:
+  extraEnvVars:
+    - name: OMB_BROWSER_SANDBOX
+      value: "0"
+```
+
+To use Chromium's sandbox with profiles managed on your nodes, select the profiles through `server.securityContext`. Use a seccomp profile override when required by the node configuration. The example values reference node-local profiles for the server container.
+
+```yaml
+server:
+  securityContext:
+    appArmorProfile:
+      type: Localhost
+      localhostProfile: openmausbot-chrome
+    seccompProfile:
+      type: Localhost
+      localhostProfile: profiles/openmausbot-chrome.json
+```
+
+Prepare the referenced profiles on every node eligible to run the Pod. The server container inherits the Pod's `RuntimeDefault` seccomp profile when its own `seccompProfile` is omitted.
+
 ## Storage and operations
 
 The workspace PVC mounts at `/data` and the optional magpie PVC at `/config`. Select storage with `global.storageClass` or the component's `persistence.storageClass`. To manage claims separately, set `server.persistence.existingClaim` or `magpie.persistence.existingClaim`. The workspace runs as UID/GID 1001, magpie runs as UID/GID 65532, and the Pod uses filesystem group 65532. Ensure existing claims grant the corresponding process write access. Helm retains chart-created claims on uninstall.

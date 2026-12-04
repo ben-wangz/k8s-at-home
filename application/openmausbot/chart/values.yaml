@@ -16,6 +16,13 @@ server:
     pullPolicy: IfNotPresent
   turnsMaxRunning: 2
   browserMaxRunning: 1
+  extraEnvVars: []
+  extraEnvVarsCM: ""
+  extraEnvVarsSecret: ""
+  securityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop: ["ALL"]
   resources:
     requests:
       cpu: 250m
@@ -37,6 +44,9 @@ caddy:
     digest: ""
     pullPolicy: IfNotPresent
   trustedProxyCIDRs: []
+  extraEnvVars: []
+  extraEnvVarsCM: ""
+  extraEnvVarsSecret: ""
   resources:
     requests:
       cpu: 25m
@@ -59,6 +69,9 @@ magpie:
     enabled: false
     existingSecret: ""
     key: web-key
+  extraEnvVars: []
+  extraEnvVarsCM: ""
+  extraEnvVarsSecret: ""
   resources:
     requests:
       cpu: 100m

@@ -81,10 +81,14 @@ spec:
               value: {{ .Values.server.turnsMaxRunning | quote }}
             - name: OMB_BROWSER_MAX_RUNNING
               value: {{ .Values.server.browserMaxRunning | quote }}
+            {{- with .Values.server.extraEnvVars }}
+            {{- include "common.tplvalues.render" (dict "value" . "context" $) | nindent 12 }}
+            {{- end }}
+          {{- with (include "openmausbot.extraEnvFrom" (dict "component" .Values.server "context" $)) }}
+          {{- . | nindent 10 }}
+          {{- end }}
           securityContext:
-            allowPrivilegeEscalation: false
-            capabilities:
-              drop: ["ALL"]
+            {{- include "common.compatibility.renderSecurityContext" (dict "secContext" .Values.server.securityContext "context" $) | nindent 12 }}
           resources:
             {{- toYaml .Values.server.resources | nindent 12 }}
           startupProbe:
@@ -106,6 +110,13 @@ spec:
         - name: caddy
           image: {{ include "common.images.image" (dict "imageRoot" .Values.caddy.image "global" .Values.global) | quote }}
           imagePullPolicy: {{ .Values.caddy.image.pullPolicy }}
+          {{- with .Values.caddy.extraEnvVars }}
+          env:
+            {{- include "common.tplvalues.render" (dict "value" . "context" $) | nindent 12 }}
+          {{- end }}
+          {{- with (include "openmausbot.extraEnvFrom" (dict "component" .Values.caddy "context" $)) }}
+          {{- . | nindent 10 }}
+          {{- end }}
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
@@ -150,6 +161,12 @@ spec:
                   name: {{ required "magpie.web.existingSecret is required when the magpie Web UI is enabled" .Values.magpie.web.existingSecret | quote }}
                   key: {{ required "magpie.web.key is required when the magpie Web UI is enabled" .Values.magpie.web.key | quote }}
             {{- end }}
+            {{- with .Values.magpie.extraEnvVars }}
+            {{- include "common.tplvalues.render" (dict "value" . "context" $) | nindent 12 }}
+            {{- end }}
+          {{- with (include "openmausbot.extraEnvFrom" (dict "component" .Values.magpie "context" $)) }}
+          {{- . | nindent 10 }}
+          {{- end }}
           securityContext:
             {{- include "openmausbot.magpieSecurityContext" . | nindent 12 }}
           resources:
