@@ -33,7 +33,7 @@ caddy:
   image:
     registry: docker.io
     repository: library/caddy
-    tag: "2.10.2"
+    tag: "2.11.8"
     digest: ""
     pullPolicy: IfNotPresent
   trustedProxyCIDRs: []
