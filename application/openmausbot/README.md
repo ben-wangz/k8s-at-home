@@ -65,4 +65,6 @@ The workspace PVC mounts at `/data` and the optional magpie PVC at `/config`. Se
 
 Back up the workspace and gateway volumes before upgrades. After changing an image or Ingress configuration, verify the Pod becomes ready, a paired browser can stream a response, and the same session and workspace data survive a controlled Pod restart.
 
+Chart 0.1.1 defaults to Caddy 2.11.8 so the proxy can start with all Linux capabilities dropped. If your values explicitly pin the Caddy 2.10.2 image or its digest, remove that override when upgrading to use the fixed image.
+
 The chart starts with two concurrent turns and one concurrent bot browser. Tune `server.turnsMaxRunning`, `server.browserMaxRunning`, and component resource settings after observing the actual workload.
