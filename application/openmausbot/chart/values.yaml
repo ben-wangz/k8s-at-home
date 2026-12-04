@@ -65,10 +65,6 @@ magpie:
   providers:
     existingSecret: ""
     key: providers.json
-  web:
-    enabled: false
-    existingSecret: ""
-    key: web-key
   extraEnvVars: []
   extraEnvVarsCM: ""
   extraEnvVarsSecret: ""
@@ -78,12 +74,6 @@ magpie:
       memory: 256Mi
     limits:
       memory: 512Mi
-  persistence:
-    existingClaim: ""
-    storageClass: ""
-    accessModes:
-      - ReadWriteOnce
-    size: 2Gi
 
 service:
   port: 80

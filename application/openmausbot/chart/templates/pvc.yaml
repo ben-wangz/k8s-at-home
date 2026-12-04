@@ -1,15 +1,9 @@
-{{- $name := include "common.names.fullname" . -}}
-{{- $claims := dict "data" .Values.server.persistence -}}
-{{- if .Values.magpie.enabled -}}
-{{- $_ := set $claims "magpie" .Values.magpie.persistence -}}
-{{- end -}}
-{{- range $suffix, $persistence := $claims }}
+{{- $persistence := .Values.server.persistence -}}
 {{- if not $persistence.existingClaim }}
----
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: {{ $name }}-{{ $suffix }}
+  name: {{ include "common.names.fullname" . }}-data
   labels:
     {{- include "openmausbot.labels" $ | nindent 4 }}
   annotations:
@@ -23,5 +17,4 @@ spec:
   {{- with include "common.storage.class" (dict "persistence" $persistence "global" $.Values.global) }}
   {{- . | nindent 2 }}
   {{- end }}
-{{- end }}
 {{- end }}

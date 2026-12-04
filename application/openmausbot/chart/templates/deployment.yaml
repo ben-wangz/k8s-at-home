@@ -1,5 +1,4 @@
 {{- $name := include "common.names.fullname" . -}}
-{{- $seedProviders := and .Values.magpie.enabled .Values.magpie.providers.existingSecret -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -35,7 +34,7 @@ spec:
       imagePullSecrets:
         {{- include "common.tplvalues.render" (dict "value" . "context" $) | nindent 8 }}
       {{- end }}
-      {{- if $seedProviders }}
+      {{- if .Values.magpie.enabled }}
       initContainers:
         - name: magpie-seed
           image: {{ include "common.images.image" (dict "imageRoot" .Values.magpie.image "global" .Values.global) | quote }}
@@ -146,21 +145,11 @@ spec:
         - name: magpie
           image: {{ include "common.images.image" (dict "imageRoot" .Values.magpie.image "global" .Values.global) | quote }}
           imagePullPolicy: {{ .Values.magpie.image.pullPolicy }}
-          {{- if .Values.magpie.web.enabled }}
-          args: ["web", "--addr", "127.0.0.1:3430", "--no-open"]
-          {{- end }}
           env:
             - name: MAGPIE_ADDR
               value: "127.0.0.1:3425"
             - name: DO_NOT_TRACK
               value: "1"
-            {{- if .Values.magpie.web.enabled }}
-            - name: MAGPIE_WEB_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: {{ required "magpie.web.existingSecret is required when the magpie Web UI is enabled" .Values.magpie.web.existingSecret | quote }}
-                  key: {{ required "magpie.web.key is required when the magpie Web UI is enabled" .Values.magpie.web.key | quote }}
-            {{- end }}
             {{- with .Values.magpie.extraEnvVars }}
             {{- include "common.tplvalues.render" (dict "value" . "context" $) | nindent 12 }}
             {{- end }}
@@ -195,16 +184,13 @@ spec:
           emptyDir: {}
         {{- if .Values.magpie.enabled }}
         - name: magpie-config
-          persistentVolumeClaim:
-            claimName: {{ default (printf "%s-magpie" $name) .Values.magpie.persistence.existingClaim | quote }}
-        {{- end }}
-        {{- if $seedProviders }}
+          emptyDir: {}
         - name: magpie-providers
           secret:
-            secretName: {{ .Values.magpie.providers.existingSecret | quote }}
+            secretName: {{ required "magpie.providers.existingSecret is required when magpie.enabled is true" .Values.magpie.providers.existingSecret | quote }}
             defaultMode: 0440
             items:
-              - key: {{ required "magpie.providers.key is required when using a provider Secret" .Values.magpie.providers.key | quote }}
+              - key: {{ required "magpie.providers.key is required when magpie.enabled is true" .Values.magpie.providers.key | quote }}
                 path: providers.json
         {{- end }}
       {{- with .Values.nodeSelector }}

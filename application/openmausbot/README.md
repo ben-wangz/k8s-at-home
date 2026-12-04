@@ -37,7 +37,7 @@ If your CNI enforces NetworkPolicy, you can set `networkPolicy.enabled` with `ne
 
 ## Optional magpie gateway
 
-Set `magpie.enabled=true` to run magpie. To seed API-key providers, create a Secret in the Helm release namespace from a magpie-generated `providers.json`.
+The magpie sidecar runs as a model gateway on Pod loopback. To enable it, create a Secret in the Helm release namespace from a magpie-generated `providers.json` containing your API-key providers.
 
 ```sh
 kubectl -n openmausbot create secret generic magpie-providers \
@@ -45,19 +45,23 @@ kubectl -n openmausbot create secret generic magpie-providers \
   --dry-run=client -o yaml | kubectl -n openmausbot apply -f -
 ```
 
-Set `magpie.providers.existingSecret=magpie-providers`. The init container copies the file to `/config/magpie/providers.json` at Pod startup. After changing the Secret, run `kubectl -n openmausbot rollout restart deployment/openmausbot` to apply it. Leave the Secret value empty to manage providers directly in magpie. The example values combine HTTPS Ingress with a provider Secret. Replace the hostname, TLS Secret name, and proxy CIDRs before using them. [Example values](chart/examples/https-magpie.yaml)
+Set `magpie.enabled=true` and `magpie.providers.existingSecret=magpie-providers`. The Secret key defaults to `providers.json` and can be selected with `magpie.providers.key`. The init container copies that key to `/config/magpie/providers.json` on the Pod's `emptyDir`. After changing the Secret, run `kubectl -n openmausbot rollout restart deployment/openmausbot` to import the updated file into the replacement Pod. The example values combine HTTPS Ingress with a provider Secret. Replace the hostname, TLS Secret name, and proxy CIDRs before using them. [Example values](chart/examples/https-magpie.yaml)
 
 Check the gateway and the available model IDs.
 
 ```sh
 kubectl -n openmausbot exec deployment/openmausbot -c magpie -- magpie healthcheck
-kubectl -n openmausbot exec deployment/openmausbot -c magpie -- \
+kubectl -n openmausbot exec deployment/openmausbot -c server -- \
   curl -fsS http://127.0.0.1:3425/v1/models
 ```
 
 In OpenMausBot, set the OpenAI-compatible provider's base URL to `http://127.0.0.1:3425/v1`, set the key to `magpie-openmausbot`, and select a model from the catalog. For Claude Code, install the engine in OpenMausBot and add a Claude endpoint at `http://127.0.0.1:3425` using the same key and a model available through the Anthropic Messages API.
 
-To manage magpie in a browser, enable `magpie.web.enabled` and set `magpie.web.existingSecret` to a Secret containing the Web UI key under `magpie.web.key`. Use `kubectl -n openmausbot port-forward deployment/openmausbot 3430:3430` and open magpie's Web UI link through that forward. The Web UI binds to Pod loopback. [magpie Web UI](https://usemagpie.ai/docs/docker#web)
+### Upgrading from chart 0.1.2
+
+If you managed providers through the magpie Web UI, export the API-key `providers.json` from the existing deployment and create the Secret before upgrading. Remove `magpie.web` and `magpie.persistence` from your values. If you need data from the old magpie PVC, back it up before upgrading and check how your GitOps controller prunes resources.
+
+Whenever Kubernetes replaces the Pod, the Secret restores `providers.json` in a fresh `emptyDir`, including any routing groups defined in that file. Runtime edits and other local state, such as OAuth sessions, gateway keys, usage records, and caches, last for one Pod. After upgrading or rotating the Secret, check the available models and make a model request from OpenMausBot.
 
 ## Container environment and browser sandbox
 
@@ -89,9 +93,9 @@ Prepare the referenced profiles on every node eligible to run the Pod. The serve
 
 ## Storage and operations
 
-The workspace PVC mounts at `/data` and the optional magpie PVC at `/config`. Select storage with `global.storageClass` or the component's `persistence.storageClass`. To manage claims separately, set `server.persistence.existingClaim` or `magpie.persistence.existingClaim`. The workspace runs as UID/GID 1001, magpie runs as UID/GID 65532, and the Pod uses filesystem group 65532. Ensure existing claims grant the corresponding process write access. Helm retains chart-created claims on uninstall.
+The workspace PVC mounts at `/data`. Select storage with `global.storageClass` or `server.persistence.storageClass`. To supply an existing claim, set `server.persistence.existingClaim`. The workspace runs as UID/GID 1001, magpie runs as UID/GID 65532, and the Pod uses filesystem group 65532. Ensure the workspace process can write to its claim. Helm retains chart-created claims on uninstall.
 
-Back up the workspace and gateway volumes before upgrades. After changing an image or Ingress configuration, verify the Pod becomes ready, a paired browser can stream a response, and the same session and workspace data survive a controlled Pod restart.
+Back up the workspace volume and provider Secret before upgrades. After changing an image or Ingress configuration, verify the Pod becomes ready, a paired browser can stream a response, and the same session and workspace data survive a controlled Pod restart.
 
 Chart 0.1.1 defaults to Caddy 2.11.8 so the proxy can start with all Linux capabilities dropped. If your values explicitly pin the Caddy 2.10.2 image or its digest, remove that override when upgrading to use the fixed image.
 
