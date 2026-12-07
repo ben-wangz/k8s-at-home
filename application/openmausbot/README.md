@@ -1,10 +1,12 @@
 # OpenMausBot
 
-This chart runs one persistent [OpenMausBot](https://github.com/milind-soni/OpenMausBot) workspace with its built-in browser UI. A single Pod runs the upstream server and Caddy. The optional magpie sidecar provides a local model gateway.
+This chart runs one persistent [OpenMausBot](https://github.com/milind-soni/OpenMausBot) workspace with its built-in browser UI. A single Pod runs Caddy and a server image based on upstream OpenMausBot with Claude Code preinstalled. The image build installs Claude Code from the npm `stable` channel by default. The optional Magpie sidecar provides a local model gateway.
 
 ## Install and pair
 
-Run these commands from the repository root. A default StorageClass or a pre-created workspace claim supplies the data volume.
+Run these commands from the repository root. A default StorageClass or a pre-created workspace claim supplies the data volume. The shared release workflow builds the server image for its Linux amd64 runner. For arm64 nodes, build the same Containerfile on arm64 and set `server.image` to that image.
+
+When upgrading a release that overrides `server.image`, remove the upstream repository, tag, and digest overrides to use the bundled Claude Code image. To keep an upstream image for OpenAI-compatible use, specify its upstream tag or digest explicitly and set `magpie.claudeCode.enabled=false`.
 
 ```sh
 helm dependency build application/openmausbot/chart
@@ -25,7 +27,7 @@ Create a one-time pairing code in another terminal and open the printed link, or
 kubectl -n openmausbot exec deployment/openmausbot -c server -- openmausbot pair
 ```
 
-Configure a model provider in **Settings → Connections → Model providers**. Use **Settings → Engines** to install CLI engines when needed.
+Select **Magpie (Claude Code)** and one of its listed models if Magpie is enabled. To configure other providers, use **Settings → Connections → Model providers**.
 
 ## HTTPS Ingress
 
@@ -47,7 +49,9 @@ kubectl -n openmausbot create secret generic magpie-providers \
 
 Set `magpie.enabled=true` and `magpie.providers.existingSecret=magpie-providers`. The Secret key defaults to `providers.json` and can be selected with `magpie.providers.key`. The init container validates the file, copies it to `/config/magpie/providers.json` on the Pod's `emptyDir`, and refreshes eligible providers. OpenMausBot starts after the gateway lists a usable chat model. A failed refresh can be retried during initialization. To troubleshoot a Pod waiting for models, check the `magpie-seed` and `magpie-catalog` container logs. The example values combine HTTPS Ingress with a provider Secret. Replace the hostname, TLS Secret name, and proxy CIDRs before using them. [Example values](chart/examples/https-magpie.yaml)
 
-Enable `magpie.openAICompat.enabled` to set the workspace's OpenAI-compatible URL and key for the loopback gateway. This opt-in sets the workspace defaults through environment variables, which take precedence over settings saved in the UI or imported through `envFrom`. Explicit entries in `server.extraEnvVars` take precedence over these chart defaults. For manual setup, set the OpenAI-compatible provider's base URL to `http://127.0.0.1:3425/v1` and its key to `magpie-openmausbot` in OpenMausBot. For Claude Code, install the engine in OpenMausBot and add a Claude endpoint at `http://127.0.0.1:3425` using the same key and a model available through the Anthropic Messages API.
+After model discovery, the `magpie-claude` init container registers **Magpie (Claude Code)** in the OpenMausBot workspace using Magpie's discovered model IDs. The chart leaves workspace default settings and Bot model selections to OpenMausBot and its users. Pod recreation refreshes the registered engine's model list. If the registration fails, check `magpie-catalog` and `magpie-claude` logs. A custom `server.image` can provide `claude` on PATH or set `magpie.claudeCode.enabled=false` to skip registration.
+
+Enable `magpie.openAICompat.enabled` to connect OpenMausBot's built-in OpenAI-compatible engine to the same gateway. The chart sets its URL and key through environment variables, which take precedence over the UI and `envFrom`. Explicit entries in `server.extraEnvVars` take precedence over the chart's values.
 
 Check the gateway and the available model IDs.
 

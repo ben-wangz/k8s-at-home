@@ -1,0 +1,9 @@
+FROM ghcr.io/milind-soni/openmausbot:v0.1.192
+
+ARG CLAUDE_CODE_VERSION=stable
+USER root
+RUN npm install --global --no-audit --no-fund --cache /tmp/claude-npm-cache \
+      "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
+    && rm -rf /tmp/claude-npm-cache
+USER maus
+RUN HOME=/tmp claude --version

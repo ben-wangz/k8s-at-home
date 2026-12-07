@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
@@ -100,6 +100,36 @@ async function waitForCatalog() {
   return false;
 }
 
+function stageOpenMausBotCatalog() {
+  const staging = mkdtempSync(join(configDir, '.openmausbot-'));
+  try {
+    const result = spawnSync('magpie', ['openmausbot', 'provider', 'magpie'], {
+      env: { ...process.env, OMB_DATA_DIR: staging },
+      timeout: 35000,
+      killSignal: 'SIGKILL',
+      stdio: 'ignore',
+    });
+    if (result.status !== 0) {
+      throw new Error('Magpie could not generate an OpenMausBot engine from its model catalog.');
+    }
+
+    // Magpie's adapter uses its API driver when Claude Code is in a separate container.
+    const { instances } = JSON.parse(readFileSync(join(staging, 'config.json'), 'utf8'));
+    const { magpie, ...instancesWithoutMagpie } = instances;
+    const models = magpie?.config?.endpointModels ?? magpie?.config?.managedModels;
+    if (!Array.isArray(models) || !models.length) {
+      throw new Error('Magpie returned an empty OpenMausBot model list.');
+    }
+
+    const temporary = '/magpie-engine/.catalog.json';
+    writeFileSync(temporary, JSON.stringify({ models, instances: instancesWithoutMagpie }));
+    chmodSync(temporary, 0o640);
+    renameSync(temporary, '/magpie-engine/catalog.json');
+  } finally {
+    rmSync(staging, { recursive: true, force: true });
+  }
+}
+
 async function main() {
   process.umask(0o077);
   if (process.argv[1] === 'seed') {
@@ -109,19 +139,22 @@ async function main() {
     return;
   }
 
-  if (await waitForCatalog()) return;
-
-  console.error('Magpie returned no usable chat models. Retrying provider discovery.');
-  const { providers } = readProviders(providersPath);
-  await refreshProviders(providers);
   if (!(await waitForCatalog())) {
-    throw new Error('Magpie still has no usable chat models. Check provider discovery and the exposed models in providers.json.');
+    console.error('Magpie returned no usable chat models. Retrying provider discovery.');
+    const { providers } = readProviders(providersPath);
+    await refreshProviders(providers);
+    if (!(await waitForCatalog())) {
+      throw new Error('Magpie still has no usable chat models. Check provider discovery and the exposed models in providers.json.');
+    }
   }
+  if (process.argv[1] === 'wait-and-stage') stageOpenMausBotCatalog();
 }
 
 try {
   await main();
 } catch (error) {
-  console.error(error instanceof Error && !error.code ? error.message : 'Unable to initialize the Magpie model catalog.');
+  console.error(error instanceof Error && !error.code && !(error instanceof SyntaxError)
+    ? error.message
+    : 'Unable to initialize the Magpie model catalog.');
   process.exitCode = 1;
 }

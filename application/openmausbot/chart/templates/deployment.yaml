@@ -1,4 +1,9 @@
 {{- $name := include "common.names.fullname" . -}}
+{{- $serverImage := include "common.images.image" (dict "imageRoot" .Values.server.image "global" .Values.global "chart" .Chart) -}}
+{{- $serverExtraEnv := include "common.tplvalues.render" (dict "value" .Values.server.extraEnvVars "context" $) -}}
+{{- $serverEnvFrom := include "openmausbot.extraEnvFrom" (dict "component" .Values.server "context" $) -}}
+{{- $serverSecurityContext := include "common.compatibility.renderSecurityContext" (dict "secContext" .Values.server.securityContext "context" $) -}}
+{{- $bootstrapClaude := and .Values.magpie.enabled .Values.magpie.claudeCode.enabled -}}
 {{- if and .Values.magpie.enabled (not (semverCompare ">=1.29.0-0" .Capabilities.KubeVersion.Version)) -}}
 {{- fail "magpie.enabled requires Kubernetes 1.29 or newer with native sidecar containers enabled" -}}
 {{- end -}}
@@ -101,16 +106,52 @@ spec:
           args:
             - |
               {{- .Files.Get "files/magpie-bootstrap.mjs" | nindent 14 }}
-            - wait
+            - {{ ternary "wait-and-stage" "wait" $bootstrapClaude }}
           env:
             {{- include "openmausbot.magpieEnvironment" . | nindent 12 }}
           volumeMounts:
             - name: magpie-config
               mountPath: /config
+            {{- if $bootstrapClaude }}
+            - name: magpie-engine
+              mountPath: /magpie-engine
+            {{- end }}
+        {{- if $bootstrapClaude }}
+        - name: magpie-claude
+          image: {{ $serverImage | quote }}
+          imagePullPolicy: {{ .Values.server.image.pullPolicy }}
+          command: ["node", "--input-type=module", "-e"]
+          args:
+            - |
+              {{- .Files.Get "files/claude-bootstrap.mjs" | nindent 14 }}
+          {{- $workspaceEnv := list }}
+          {{- range ($serverExtraEnv | fromYamlArray) }}
+          {{- if has .name (list "OMB_DATA_DIR" "HOME" "PATH") }}
+          {{- $workspaceEnv = append $workspaceEnv . }}
+          {{- end }}
+          {{- end }}
+          {{- with $workspaceEnv }}
+          env:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $serverEnvFrom }}
+          {{- . | nindent 10 }}
+          {{- end }}
+          securityContext:
+            {{- $serverSecurityContext | nindent 12 }}
+          resources:
+            {{- toYaml .Values.server.resources | nindent 12 }}
+          volumeMounts:
+            - name: magpie-engine
+              mountPath: /magpie-engine
+              readOnly: true
+            - name: data
+              mountPath: /data
+        {{- end }}
       {{- end }}
       containers:
         - name: server
-          image: {{ include "common.images.image" (dict "imageRoot" .Values.server.image "global" .Values.global "chart" .Chart) | quote }}
+          image: {{ $serverImage | quote }}
           imagePullPolicy: {{ .Values.server.image.pullPolicy }}
           env:
             - name: OMB_LAN
@@ -131,7 +172,7 @@ spec:
               value: {{ .Values.server.browserMaxRunning | quote }}
             {{- if and .Values.magpie.enabled .Values.magpie.openAICompat.enabled }}
             {{- $explicitEnv := list }}
-            {{- range (include "common.tplvalues.render" (dict "value" .Values.server.extraEnvVars "context" $) | fromYamlArray) }}
+            {{- range ($serverExtraEnv | fromYamlArray) }}
             {{- $explicitEnv = append $explicitEnv .name }}
             {{- end }}
             {{- if not (has "OPENAI_COMPAT_URL" $explicitEnv) }}
@@ -144,13 +185,13 @@ spec:
             {{- end }}
             {{- end }}
             {{- with .Values.server.extraEnvVars }}
-            {{- include "common.tplvalues.render" (dict "value" . "context" $) | nindent 12 }}
+            {{- $serverExtraEnv | nindent 12 }}
             {{- end }}
-          {{- with (include "openmausbot.extraEnvFrom" (dict "component" .Values.server "context" $)) }}
+          {{- with $serverEnvFrom }}
           {{- . | nindent 10 }}
           {{- end }}
           securityContext:
-            {{- include "common.compatibility.renderSecurityContext" (dict "secContext" .Values.server.securityContext "context" $) | nindent 12 }}
+            {{- $serverSecurityContext | nindent 12 }}
           resources:
             {{- toYaml .Values.server.resources | nindent 12 }}
           startupProbe:
@@ -220,6 +261,10 @@ spec:
         {{- if .Values.magpie.enabled }}
         - name: magpie-config
           emptyDir: {}
+        {{- if $bootstrapClaude }}
+        - name: magpie-engine
+          emptyDir: {}
+        {{- end }}
         - name: magpie-providers
           secret:
             secretName: {{ required "magpie.providers.existingSecret is required when magpie.enabled is true" .Values.magpie.providers.existingSecret | quote }}

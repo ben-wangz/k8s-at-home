@@ -33,6 +33,9 @@ apps:
   - name: openmausbot
     type: chart
     path: application/openmausbot/chart
+  - name: openmausbot-server
+    type: container
+    path: application/openmausbot/container
   - name: sshpiper
     type: chart
     path: application/sshpiper/chart

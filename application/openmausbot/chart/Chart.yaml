@@ -1,12 +1,17 @@
 apiVersion: v2
 name: openmausbot
-version: 0.1.4
-appVersion: "v0.1.192"
+version: 0.1.5
+appVersion: "0.1.0"
 description: A single-user OpenMausBot workspace with browser access
 type: application
 keywords:
   - openmausbot
   - agents
+annotations:
+  openmausbot/images: |
+    - name: openmausbot-server
+      path: application/openmausbot/container
+      valuesKey: server.image.tag
 dependencies:
   - name: common
     repository: oci://registry-1.docker.io/bitnamicharts

@@ -10,8 +10,8 @@ imagePullSecrets: []
 server:
   image:
     registry: ghcr.io
-    repository: milind-soni/openmausbot
-    tag: ""
+    repository: ben-wangz/k8s-at-home-openmausbot-server
+    tag: "0.1.0"
     digest: ""
     pullPolicy: IfNotPresent
   turnsMaxRunning: 2
@@ -66,6 +66,8 @@ magpie:
     existingSecret: ""
     key: providers.json
     revision: ""
+  claudeCode:
+    enabled: true
   openAICompat:
     enabled: false
   extraEnvVars: []
