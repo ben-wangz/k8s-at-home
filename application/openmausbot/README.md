@@ -102,6 +102,32 @@ Prepare the referenced profiles on every node eligible to run the Pod. The serve
 
 The workspace PVC mounts at `/data`. Select storage with `global.storageClass` or `server.persistence.storageClass`. To supply an existing claim, set `server.persistence.existingClaim`. The workspace runs as UID/GID 1001, magpie runs as UID/GID 65532, and the Pod uses filesystem group 65532. Ensure the workspace process can write to its claim. Helm retains chart-created claims on uninstall.
 
+Declare additional Kubernetes volumes with `extraVolumes`. Use `server.extraVolumeMounts`, `caddy.extraVolumeMounts`, or `magpie.extraVolumeMounts` to mount them in the corresponding service container. The values accept standard Kubernetes `Volume` and `VolumeMount` entries and support Helm template expressions through Bitnami Common. Referenced Secrets, ConfigMaps, and PVCs must exist in the release namespace.
+
+```yaml
+extraVolumes:
+  - name: app-settings
+    configMap:
+      name: app-settings
+  - name: app-credentials
+    secret:
+      secretName: app-credentials
+      defaultMode: 0440
+  - name: shared-data
+    persistentVolumeClaim:
+      claimName: shared-data
+server:
+  extraVolumeMounts:
+    - name: app-settings
+      mountPath: /etc/app-settings
+      readOnly: true
+    - name: app-credentials
+      mountPath: /var/run/app-credentials
+      readOnly: true
+    - name: shared-data
+      mountPath: /mnt/shared-data
+```
+
 Back up the workspace volume and provider Secret before upgrades. After changing an image or Ingress configuration, verify the Pod becomes ready, a paired browser can stream a response, and the same session and workspace data survive a controlled Pod restart.
 
 Chart 0.1.1 defaults to Caddy 2.11.8 so the proxy can start with all Linux capabilities dropped. If your values explicitly pin the Caddy 2.10.2 image or its digest, remove that override when upgrading to use the fixed image.

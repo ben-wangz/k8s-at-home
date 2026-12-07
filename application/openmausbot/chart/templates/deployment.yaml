@@ -100,6 +100,9 @@ spec:
           volumeMounts:
             - name: magpie-config
               mountPath: /config
+            {{- with .Values.magpie.extraVolumeMounts }}
+            {{- include "common.tplvalues.render" (dict "value" . "context" $) | nindent 12 }}
+            {{- end }}
         - name: magpie-catalog
           {{- include "openmausbot.magpieContainer" . | nindent 10 }}
           command: ["node", "--input-type=module", "-e"]
@@ -210,6 +213,9 @@ spec:
               mountPath: /data
             - name: socket
               mountPath: /run/openmausbot
+            {{- with .Values.server.extraVolumeMounts }}
+            {{- include "common.tplvalues.render" (dict "value" . "context" $) | nindent 12 }}
+            {{- end }}
         - name: caddy
           image: {{ include "common.images.image" (dict "imageRoot" .Values.caddy.image "global" .Values.global) | quote }}
           imagePullPolicy: {{ .Values.caddy.image.pullPolicy }}
@@ -245,6 +251,9 @@ spec:
               readOnly: true
             - name: caddy-data
               mountPath: /data
+            {{- with .Values.caddy.extraVolumeMounts }}
+            {{- include "common.tplvalues.render" (dict "value" . "context" $) | nindent 12 }}
+            {{- end }}
       volumes:
         - name: data
           persistentVolumeClaim:
@@ -272,6 +281,9 @@ spec:
             items:
               - key: {{ required "magpie.providers.key is required when magpie.enabled is true" .Values.magpie.providers.key | quote }}
                 path: providers.json
+        {{- end }}
+        {{- with .Values.extraVolumes }}
+        {{- include "common.tplvalues.render" (dict "value" . "context" $) | nindent 8 }}
         {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
