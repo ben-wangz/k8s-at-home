@@ -20,4 +20,11 @@ spec:
       ports:
         - protocol: TCP
           port: 8080
+    {{- if and .Values.ssh.enabled .Values.networkPolicy.sshIngressFrom }}
+    - from:
+        {{- include "common.tplvalues.render" (dict "value" .Values.networkPolicy.sshIngressFrom "context" $) | nindent 8 }}
+      ports:
+        - protocol: TCP
+          port: 2222
+    {{- end }}
 {{- end }}

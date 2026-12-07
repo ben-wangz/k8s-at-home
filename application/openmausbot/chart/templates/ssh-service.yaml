@@ -1,0 +1,21 @@
+{{- if .Values.ssh.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "openmausbot.sshName" . }}
+  labels:
+    {{- include "openmausbot.labels" . | nindent 4 }}
+  {{- with .Values.service.ssh.annotations }}
+  annotations:
+    {{- include "common.tplvalues.render" (dict "value" . "context" $) | nindent 4 }}
+  {{- end }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "openmausbot.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: ssh
+      protocol: TCP
+      port: {{ .Values.service.ssh.port }}
+      targetPort: ssh
+{{- end }}

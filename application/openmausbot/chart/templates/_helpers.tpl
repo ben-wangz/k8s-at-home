@@ -2,6 +2,26 @@
 {{- include "common.labels.standard" (dict "customLabels" .Values.commonLabels "context" .) -}}
 {{- end -}}
 
+{{- define "openmausbot.sshName" -}}
+{{- printf "%s-ssh" (include "common.names.fullname" . | trunc 59 | trimSuffix "-") -}}
+{{- end -}}
+
+{{- define "openmausbot.sshAuthorizedKeys" -}}
+{{- $keys := .Values.ssh.authorizedKeys -}}
+{{- if not (kindIs "slice" $keys) -}}
+{{- fail "ssh.authorizedKeys must be a list of public keys" -}}
+{{- end -}}
+{{- if eq (empty .Values.ssh.existingSecret) (empty $keys) -}}
+{{- fail "ssh.enabled requires exactly one of ssh.existingSecret or ssh.authorizedKeys" -}}
+{{- end -}}
+{{- range $key := $keys -}}
+{{- if or (not (kindIs "string" $key)) (not (trim $key)) (contains "\n" $key) (contains "\r" $key) -}}
+{{- fail "ssh.authorizedKeys entries must be non-empty single-line strings" -}}
+{{- end -}}
+{{- end -}}
+{{- join "\n" $keys -}}
+{{- end -}}
+
 {{- define "openmausbot.selectorLabels" -}}
 {{- include "common.labels.matchLabels" (dict "customLabels" .Values.commonLabels "context" .) -}}
 {{- end -}}

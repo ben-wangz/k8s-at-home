@@ -254,6 +254,39 @@ spec:
             {{- with .Values.caddy.extraVolumeMounts }}
             {{- include "common.tplvalues.render" (dict "value" . "context" $) | nindent 12 }}
             {{- end }}
+        {{- if .Values.ssh.enabled }}
+        - name: ssh
+          image: {{ $serverImage | quote }}
+          imagePullPolicy: {{ .Values.server.image.pullPolicy }}
+          command: ["/usr/bin/tini", "-s", "--"]
+          args: ["/usr/local/bin/openmausbot-sshd"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          {{- with .Values.ssh.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          ports:
+            - name: ssh
+              containerPort: 2222
+          startupProbe:
+            tcpSocket:
+              port: ssh
+            periodSeconds: 5
+            failureThreshold: 12
+          livenessProbe:
+            tcpSocket:
+              port: ssh
+            periodSeconds: 15
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: ssh-authorized-keys
+              mountPath: /etc/openmausbot/ssh-authorized
+              readOnly: true
+        {{- end }}
       volumes:
         - name: data
           persistentVolumeClaim:
@@ -267,6 +300,15 @@ spec:
             name: {{ $name }}-caddy
         - name: caddy-data
           emptyDir: {}
+        {{- if .Values.ssh.enabled }}
+        - name: ssh-authorized-keys
+          secret:
+            secretName: {{ default (include "openmausbot.sshName" .) .Values.ssh.existingSecret | quote }}
+            defaultMode: 0644
+            items:
+              - key: authorized_keys
+                path: authorized_keys
+        {{- end }}
         {{- if .Values.magpie.enabled }}
         - name: magpie-config
           emptyDir: {}

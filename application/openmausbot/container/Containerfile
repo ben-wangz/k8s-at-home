@@ -2,6 +2,13 @@ FROM ghcr.io/milind-soni/openmausbot:v0.1.192
 
 ARG CLAUDE_CODE_VERSION=stable
 USER root
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends openssh-server \
+    && rm -f /etc/ssh/ssh_host_*_key /etc/ssh/ssh_host_*_key.pub \
+    && install -d -m 0755 /run/sshd \
+    && rm -rf /var/lib/apt/lists/*
+COPY --chmod=0644 application/openmausbot/container/sshd_config /etc/openmausbot/sshd_config
+COPY --chmod=0755 application/openmausbot/container/ssh-entrypoint.sh /usr/local/bin/openmausbot-sshd
 RUN npm install --global --no-audit --no-fund --cache /tmp/claude-npm-cache \
       "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
     && rm -rf /tmp/claude-npm-cache
