@@ -39,7 +39,7 @@ If your CNI enforces NetworkPolicy, you can set `networkPolicy.enabled` with `ne
 
 ## Optional SSH access
 
-Set `ssh.enabled=true` to run the SSH container in the workspace Pod. Supply public keys in `ssh.authorizedKeys`, one complete public key per entry. Helm puts them in an `authorized_keys` Secret and mounts it in the SSH container.
+Set `ssh.enabled=true` to run the SSH container in the workspace Pod. Supply public keys in `ssh.authorizedKeys`, one complete public key per entry. Helm puts them in an `authorized_keys` Secret. An init container copies the file to a private directory on an `emptyDir` for OpenSSH's `StrictModes` checks.
 
 ```yaml
 ssh:
@@ -66,7 +66,21 @@ ssh -p 2222 maus@127.0.0.1
 
 Run the SSH command in another terminal. SSH shell and SFTP sessions run as `maus` in the SSH container and share the workspace at `/data`. Each authorized key grants workspace administrator access. A custom `server.image` must contain the SSH entry script and OpenSSH when this feature is enabled.
 
-Update the keys in the existing Secret or upgrade the release with new inline keys. After the volume update reaches the Pod, new logins use the new list. Existing sessions continue until disconnected. The server host key lives at `/data/.openmausbot-ssh/ssh_host_ed25519_key` and follows the workspace PVC across Pod replacements. Upgrading with SSH enabled uses the existing workspace claim. To remove SSH access, set `ssh.enabled=false` and upgrade the release. Re-enabling SSH on the same claim reuses the host key.
+An upgrade that changes inline keys replaces the Pod automatically. For an existing Secret, update it and change `ssh.revision` to a new value or restart the Deployment. The replacement Pod loads the new keys. Pod replacement closes active SSH sessions. The server host key lives at `/data/.openmausbot-ssh/ssh_host_ed25519_key` and follows the workspace PVC across Pod replacements. To remove SSH access, set `ssh.enabled=false` and upgrade the release. Re-enabling SSH on the same claim reuses the host key.
+
+## Outbound SSH credentials
+
+To give OpenMausBot an identity for outbound SSH or Git connections, create a Secret in the release namespace with the private and public key files and reference it in values. The Secret keys default to `id_ed25519` and `id_ed25519.pub`. Set `server.sshCredentials.privateKeyKey` and `server.sshCredentials.publicKeyKey` if the Secret uses other key names.
+
+```yaml
+server:
+  sshCredentials:
+    existingSecret: workspace-ssh-identity
+```
+
+The server gets two read-only files in its default SSH directory, with mode `0600` for the private key and `0644` for the public key. The workspace PVC continues to hold `known_hosts` and other SSH files. This feature is independent of inbound SSH.
+
+If you previously mounted these two key files through `extraVolumes` and `server.extraVolumeMounts`, remove those entries in the same upgrade that sets `server.sshCredentials.existingSecret`. Keep the existing workspace PVC. To rotate the credentials, update the Secret and change `server.sshCredentials.revision` to a new value or restart the Deployment.
 
 ## Optional magpie gateway
 

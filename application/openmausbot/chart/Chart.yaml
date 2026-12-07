@@ -1,7 +1,7 @@
 apiVersion: v2
 name: openmausbot
-version: 0.1.7
-appVersion: "0.1.2"
+version: 0.1.8
+appVersion: "0.1.3"
 description: A single-user OpenMausBot workspace with browser access
 type: application
 keywords:
