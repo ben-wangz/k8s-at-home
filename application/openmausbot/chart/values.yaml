@@ -125,4 +125,6 @@ networkPolicy:
 nodeSelector: {}
 tolerations: []
 affinity: {}
+# See ../docs/develop-rbac-values.yaml for a Role and RoleBinding in a target
+# namespace. Bind a dedicated ServiceAccount from the release namespace.
 extraDeploy: []

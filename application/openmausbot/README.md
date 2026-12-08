@@ -93,7 +93,7 @@ The default values preserve the 0.1.11 Pod configuration. The chart creates no S
 | `serviceAccount.annotations` | Annotations on the ServiceAccount created by the chart. | `{}` |
 | `serviceAccount.automountToken` | Mount the selected ServiceAccount's token in the Pod. Requires a created or explicitly named ServiceAccount. | `false` |
 
-The token is available to containers throughout the Pod when automount is enabled. Grant only the permissions the workspace needs. Always bind permissions to the dedicated ServiceAccount. Never bind them to the `default` ServiceAccount.
+When `serviceAccount.automountToken` is enabled, Kubernetes mounts the projected token into every container in the Pod, including server, Caddy, and the optional SSH and Magpie containers. Grant only the permissions the workspace needs. Always bind permissions to the dedicated ServiceAccount. Never bind them to the `default` ServiceAccount.
 
 The [read-only `develop` example](docs/develop-rbac-values.yaml) creates a ServiceAccount in the release namespace and uses `extraDeploy` to grant permission to get and list Pods in the existing `develop` namespace. The deployer needs permission to create the Role and RoleBinding there and grant the listed permissions. Choose distinct Role and RoleBinding names if multiple releases use the example.
 
