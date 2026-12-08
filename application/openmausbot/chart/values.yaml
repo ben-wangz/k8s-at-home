@@ -12,7 +12,7 @@ server:
   image:
     registry: ghcr.io
     repository: ben-wangz/k8s-at-home-openmausbot-server
-    tag: "0.1.3"
+    tag: "0.1.4"
     digest: ""
     pullPolicy: IfNotPresent
   turnsMaxRunning: 2
@@ -21,6 +21,8 @@ server:
   extraEnvVarsCM: ""
   extraEnvVarsSecret: ""
   extraVolumeMounts: []
+  # Leave empty to use the default (disabled) or accept legacy top-level ssh values.
+  ssh: {}
   sshCredentials:
     existingSecret: ""
     privateKeyKey: id_ed25519
@@ -88,13 +90,6 @@ magpie:
       memory: 256Mi
     limits:
       memory: 512Mi
-
-ssh:
-  enabled: false
-  existingSecret: ""
-  authorizedKeys: []
-  revision: ""
-  resources: {}
 
 service:
   port: 80

@@ -8,7 +8,7 @@ host_key="$host_key_dir/ssh_host_ed25519_key"
 config=/etc/openmausbot/sshd_config
 
 if [ ! -f "$authorized_keys" ] || [ ! -r "$authorized_keys" ]; then
-    echo 'OpenMausBot SSH requires a readable authorized_keys file from the mounted Secret.' >&2
+    echo 'OpenMausBot SSH requires a readable authorized_keys file staged by the ssh-authorized-keys init container.' >&2
     exit 1
 fi
 

@@ -4,6 +4,7 @@
 {{- $serverEnvFrom := include "openmausbot.extraEnvFrom" (dict "component" .Values.server "context" $) -}}
 {{- $serverSecurityContext := include "common.compatibility.renderSecurityContext" (dict "secContext" .Values.server.securityContext "context" $) -}}
 {{- $bootstrapClaude := and .Values.magpie.enabled .Values.magpie.claudeCode.enabled -}}
+{{- $ssh := include "openmausbot.sshValues" . | fromYaml -}}
 {{- $sshCredentials := .Values.server.sshCredentials -}}
 {{- if and .Values.magpie.enabled (not (semverCompare ">=1.29.0-0" .Capabilities.KubeVersion.Version)) -}}
 {{- fail "magpie.enabled requires Kubernetes 1.29 or newer with native sidecar containers enabled" -}}
@@ -41,13 +42,13 @@ spec:
         {{- include "openmausbot.selectorLabels" . | nindent 8 }}
       annotations:
         checksum/caddy: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum | quote }}
-        {{- if .Values.ssh.enabled }}
-        {{- if .Values.ssh.existingSecret }}
-        {{- with .Values.ssh.revision }}
+        {{- if $ssh.enabled }}
+        {{- if $ssh.existingSecret }}
+        {{- with $ssh.revision }}
         openmausbot.k8s-at-home/ssh-authorized-keys-revision: {{ . | quote }}
         {{- end }}
         {{- else }}
-        checksum/ssh-authorized-keys: {{ include "openmausbot.sshAuthorizedKeys" . | sha256sum | quote }}
+        checksum/ssh-authorized-keys: {{ include "openmausbot.sshAuthorizedKeys" $ssh | sha256sum | quote }}
         {{- end }}
         {{- end }}
         {{- if and $sshCredentials.existingSecret $sshCredentials.revision }}
@@ -71,7 +72,7 @@ spec:
       imagePullSecrets:
         {{- include "common.tplvalues.render" (dict "value" . "context" $) | nindent 8 }}
       {{- end }}
-      {{- if or .Values.magpie.enabled .Values.ssh.enabled $sshCredentials.existingSecret }}
+      {{- if or .Values.magpie.enabled $ssh.enabled $sshCredentials.existingSecret }}
       initContainers:
         {{- if $sshCredentials.existingSecret }}
         - name: ssh-credentials
@@ -101,7 +102,7 @@ spec:
             - name: ssh-credentials
               mountPath: /ssh-credentials
         {{- end }}
-        {{- if .Values.ssh.enabled }}
+        {{- if $ssh.enabled }}
         - name: ssh-authorized-keys
           image: {{ $serverImage | quote }}
           imagePullPolicy: {{ .Values.server.image.pullPolicy }}
@@ -112,14 +113,14 @@ spec:
               # OpenSSH checks the mounted directory as well as the file.
               install -d -m 0700 /ssh-authorized/keys
               chmod g-s /ssh-authorized/keys
-              install -m 0600 /ssh-secret/authorized_keys /ssh-authorized/keys/authorized_keys
+              install -m 0600 /ssh-input/authorized_keys /ssh-authorized/keys/authorized_keys
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
               drop: ["ALL"]
           volumeMounts:
             - name: ssh-authorized-keys-input
-              mountPath: /ssh-secret
+              mountPath: /ssh-input
               readOnly: true
             - name: ssh-authorized-keys
               mountPath: /ssh-authorized
@@ -330,7 +331,7 @@ spec:
             {{- with .Values.caddy.extraVolumeMounts }}
             {{- include "common.tplvalues.render" (dict "value" . "context" $) | nindent 12 }}
             {{- end }}
-        {{- if .Values.ssh.enabled }}
+        {{- if $ssh.enabled }}
         - name: ssh
           image: {{ $serverImage | quote }}
           imagePullPolicy: {{ .Values.server.image.pullPolicy }}
@@ -340,7 +341,7 @@ spec:
             allowPrivilegeEscalation: false
             capabilities:
               drop: ["ALL"]
-          {{- with .Values.ssh.resources }}
+          {{- with $ssh.resources }}
           resources:
             {{- toYaml . | nindent 12 }}
           {{- end }}
@@ -391,12 +392,17 @@ spec:
               - key: {{ required "server.sshCredentials.publicKeyKey is required when using SSH credentials" $sshCredentials.publicKeyKey | quote }}
                 path: id_ed25519.pub
         {{- end }}
-        {{- if .Values.ssh.enabled }}
+        {{- if $ssh.enabled }}
         - name: ssh-authorized-keys
           emptyDir: {}
         - name: ssh-authorized-keys-input
+          {{- if $ssh.existingSecret }}
           secret:
-            secretName: {{ default (include "openmausbot.sshName" .) .Values.ssh.existingSecret | quote }}
+            secretName: {{ $ssh.existingSecret | quote }}
+          {{- else }}
+          configMap:
+            name: {{ include "openmausbot.sshName" . }}
+          {{- end }}
             defaultMode: 0440
             items:
               - key: authorized_keys

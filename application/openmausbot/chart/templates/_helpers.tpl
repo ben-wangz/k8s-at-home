@@ -6,20 +6,35 @@
 {{- printf "%s-ssh" (include "common.names.fullname" . | trunc 59 | trimSuffix "-") -}}
 {{- end -}}
 
-{{- define "openmausbot.sshAuthorizedKeys" -}}
-{{- $keys := .Values.ssh.authorizedKeys -}}
-{{- if not (kindIs "slice" $keys) -}}
-{{- fail "ssh.authorizedKeys must be a list of public keys" -}}
+{{- define "openmausbot.sshValues" -}}
+{{- $serverSSH := .Values.server.ssh -}}
+{{- $legacySSH := .Values.ssh -}}
+{{- if and $serverSSH $legacySSH -}}
+{{- fail "Configure only one of server.ssh and the legacy top-level ssh values" -}}
 {{- end -}}
-{{- if eq (empty .Values.ssh.existingSecret) (empty $keys) -}}
-{{- fail "ssh.enabled requires exactly one of ssh.existingSecret or ssh.authorizedKeys" -}}
+{{- $ssh := coalesce $serverSSH $legacySSH (dict) -}}
+{{- if and $ssh (not (kindIs "map" $ssh)) -}}
+{{- fail "server.ssh must be a map" -}}
+{{- end -}}
+{{- mergeOverwrite (dict "enabled" false "authorizedKeys" (list)) ($ssh | default dict) | toYaml -}}
+{{- end -}}
+
+{{- define "openmausbot.sshAuthorizedKeys" -}}
+{{- $keys := .authorizedKeys -}}
+{{- if not (kindIs "slice" $keys) -}}
+{{- fail "server.ssh.authorizedKeys must be a list of public keys" -}}
+{{- end -}}
+{{- if eq (empty .existingSecret) (empty $keys) -}}
+{{- fail "server.ssh.enabled requires exactly one of server.ssh.existingSecret or server.ssh.authorizedKeys" -}}
 {{- end -}}
 {{- range $key := $keys -}}
 {{- if or (not (kindIs "string" $key)) (not (trim $key)) (contains "\n" $key) (contains "\r" $key) -}}
-{{- fail "ssh.authorizedKeys entries must be non-empty single-line strings" -}}
+{{- fail "server.ssh.authorizedKeys entries must be non-empty single-line strings" -}}
 {{- end -}}
 {{- end -}}
-{{- join "\n" $keys -}}
+{{- if $keys -}}
+{{- printf "%s\n" (join "\n" $keys) -}}
+{{- end -}}
 {{- end -}}
 
 {{- define "openmausbot.selectorLabels" -}}

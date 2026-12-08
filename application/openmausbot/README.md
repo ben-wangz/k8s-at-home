@@ -39,23 +39,27 @@ If your CNI enforces NetworkPolicy, you can set `networkPolicy.enabled` with `ne
 
 ## Optional SSH access
 
-Set `ssh.enabled=true` to run the SSH container in the workspace Pod. Supply public keys in `ssh.authorizedKeys`, one complete public key per entry. Helm puts them in an `authorized_keys` Secret. An init container copies the file to a private directory on an `emptyDir` for OpenSSH's `StrictModes` checks.
+Set `server.ssh.enabled=true` to run the SSH container in the workspace Pod. Supply public keys in `server.ssh.authorizedKeys`, one complete public key per entry. Helm renders the list as `authorized_keys` in a ConfigMap. An init container copies the file to a private directory on an `emptyDir` for OpenSSH's `StrictModes` checks.
 
 ```yaml
-ssh:
-  enabled: true
-  authorizedKeys:
-    - "ssh-ed25519 <first-public-key> laptop"
-    - "ssh-ed25519 <second-public-key> desktop"
+server:
+  ssh:
+    enabled: true
+    authorizedKeys:
+      - "ssh-ed25519 <first-public-key> laptop"
+      - "ssh-ed25519 <second-public-key> desktop"
 ```
 
-To supply an existing Secret, create it in the release namespace with an `authorized_keys` entry containing one key per line. Set `ssh.existingSecret` and keep `ssh.authorizedKeys` empty.
+To supply an existing Secret, create it in the release namespace with an `authorized_keys` entry containing one key per line. Set `server.ssh.existingSecret` and keep `server.ssh.authorizedKeys` empty.
 
 ```yaml
-ssh:
-  enabled: true
-  existingSecret: workspace-ssh-access
+server:
+  ssh:
+    enabled: true
+    existingSecret: workspace-ssh-access
 ```
+
+The chart also accepts the legacy top-level `ssh` block, including `existingSecret` and `revision`. When migrating, move its settings into `server.ssh` and remove the old block from all values sources. For Helm CLI upgrades, supply the full migrated values with `--reset-values` if the release previously reused values. When migrating from an externally managed Secret to inline public keys, keep the workspace PVC and remove the old Secret after verifying SSH access on the replacement Pod.
 
 SSH listens on port 2222 in the Pod. The separate `<fullname>-ssh` ClusterIP Service uses `service.ssh.port`, which defaults to 22. When using NetworkPolicy, configure `networkPolicy.sshIngressFrom` for clients connecting via the Pod network. Kubernetes users with port-forward access can connect through the Service.
 
@@ -66,7 +70,7 @@ ssh -p 2222 maus@127.0.0.1
 
 Run the SSH command in another terminal. SSH shell and SFTP sessions run as `maus` in the SSH container and share the workspace at `/data`. Each authorized key grants workspace administrator access. A custom `server.image` must contain the SSH entry script and OpenSSH when this feature is enabled.
 
-An upgrade that changes inline keys replaces the Pod automatically. For an existing Secret, update it and change `ssh.revision` to a new value or restart the Deployment. The replacement Pod loads the new keys. Pod replacement closes active SSH sessions. The server host key lives at `/data/.openmausbot-ssh/ssh_host_ed25519_key` and follows the workspace PVC across Pod replacements. To remove SSH access, set `ssh.enabled=false` and upgrade the release. Re-enabling SSH on the same claim reuses the host key.
+An upgrade that changes inline keys replaces the Pod automatically. For an existing Secret, update it and change `server.ssh.revision` to a new value or restart the Deployment. The replacement Pod loads the new keys. Pod replacement closes active SSH sessions. The server host key lives at `/data/.openmausbot-ssh/ssh_host_ed25519_key` and follows the workspace PVC across Pod replacements. To remove SSH access, set `server.ssh.enabled=false` and upgrade the release. Re-enabling SSH on the same claim reuses the host key.
 
 ## Outbound SSH credentials
 

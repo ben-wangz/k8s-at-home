@@ -1,0 +1,14 @@
+{{- $ssh := include "openmausbot.sshValues" . | fromYaml -}}
+{{- if $ssh.enabled -}}
+{{- $authorizedKeys := include "openmausbot.sshAuthorizedKeys" $ssh -}}
+{{- if not $ssh.existingSecret }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "openmausbot.sshName" . }}
+  labels:
+    {{- include "openmausbot.labels" . | nindent 4 }}
+data:
+  authorized_keys: {{ $authorizedKeys | quote }}
+{{- end }}
+{{- end }}

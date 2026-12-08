@@ -1,4 +1,5 @@
-{{- if .Values.ssh.enabled }}
+{{- $ssh := include "openmausbot.sshValues" . | fromYaml -}}
+{{- if $ssh.enabled }}
 apiVersion: v1
 kind: Service
 metadata:
