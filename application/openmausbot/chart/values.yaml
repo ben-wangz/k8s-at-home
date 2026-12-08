@@ -12,7 +12,7 @@ server:
   image:
     registry: ghcr.io
     repository: ben-wangz/k8s-at-home-openmausbot-server
-    tag: "0.1.4"
+    tag: "0.1.5"
     digest: ""
     pullPolicy: IfNotPresent
   turnsMaxRunning: 2
@@ -26,13 +26,11 @@ server:
       enabled: false
       authorizedKeys: []
       existingSecret: ""
-      revision: ""
       resources: {}
     credentials:
       existingSecret: ""
       privateKeyKey: id_ed25519
       publicKeyKey: id_ed25519.pub
-      revision: ""
   securityContext:
     allowPrivilegeEscalation: false
     capabilities:
@@ -80,7 +78,6 @@ magpie:
   providers:
     existingSecret: ""
     key: providers.json
-    revision: ""
   claudeCode:
     enabled: true
   openAICompat:

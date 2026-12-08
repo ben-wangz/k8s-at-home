@@ -3,7 +3,7 @@ FROM ghcr.io/milind-soni/openmausbot:v0.1.192
 ARG CLAUDE_CODE_VERSION=stable
 USER root
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends openssh-server \
+    && apt-get install -y --no-install-recommends openssh-server tmux \
     && rm -f /etc/ssh/ssh_host_*_key /etc/ssh/ssh_host_*_key.pub \
     && install -d -m 0755 /run/sshd \
     && rm -rf /var/lib/apt/lists/*

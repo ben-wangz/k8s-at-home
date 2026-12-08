@@ -72,6 +72,16 @@ Run the SSH command in another terminal. SSH shell and SFTP sessions run as `mau
 
 An upgrade that changes inline keys replaces the Pod automatically. The server host key lives at `/data/.openmausbot-ssh/ssh_host_ed25519_key` and follows the workspace PVC across Pod replacements. To remove SSH access, set `server.ssh.sshd.enabled=false` and upgrade the release. Re-enabling SSH on the same claim reuses the host key.
 
+## tmux
+
+Use the bundled server image to start or reattach to a named `tmux` session through Kubernetes.
+
+```sh
+kubectl -n openmausbot exec -it deployment/openmausbot -c server -- tmux new-session -A -s workspace
+```
+
+Detach with `Ctrl-b` followed by `d`, then rerun the command to reconnect. From an SSH shell, run `tmux new-session -A -s workspace`. The server and SSH containers keep separate sessions. Each session survives a client disconnect and ends when its container restarts.
+
 ## Outbound SSH credentials
 
 To give OpenMausBot an identity for outbound SSH or Git connections, create a Secret in the release namespace with the private and public key files and reference it in values. The Secret keys default to `id_ed25519` and `id_ed25519.pub`. Set `server.ssh.credentials.privateKeyKey` and `server.ssh.credentials.publicKeyKey` if the Secret uses other key names.
@@ -126,7 +136,7 @@ Whenever Kubernetes replaces the Pod, the Secret restores `providers.json` in a 
 
 With Stakater Reloader watching the release namespace, set `secretReload.enabled=true`. The chart opts the Deployment into reloads for the referenced inbound authorized-keys Secret, outbound credentials Secret, and Magpie providers Secret used by the enabled features. Updating a watched Secret's data replaces the Pod so its init containers load the new values. The single-replica Deployment uses `Recreate`. Web and SSH access briefly pause during a rollout, and active SSH sessions close. [Reloader annotations](https://docs.stakater.com/reloader/main/reference/annotations.html)
 
-Automatic reload is off by default. To rotate manually, update the Secret, then change the corresponding `server.ssh.sshd.revision`, `server.ssh.credentials.revision`, or `magpie.providers.revision` value and sync or upgrade the release. You can also restart the Deployment with `kubectl -n openmausbot rollout restart deployment/openmausbot`.
+Automatic reload is off by default. To rotate manually, update the Secret and restart the Deployment with `kubectl -n openmausbot rollout restart deployment/openmausbot`.
 
 For Argo CD, install Reloader separately. To watch only the release namespace, install it there with `reloader.watchGlobally: false`. Set `reloader.reloadStrategy: annotations` and configure the OpenMausBot Application to preserve the Pod template annotation during sync. Use the Deployment name and namespace from your release. [Reloader with Argo CD](https://docs.stakater.com/reloader/main/how-to-guides/use-reloader-with-argocd.html) · [Argo CD sync options](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#respect-ignore-differences-configs)
 

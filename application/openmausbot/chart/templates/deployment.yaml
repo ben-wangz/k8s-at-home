@@ -58,20 +58,8 @@ spec:
         {{- include "openmausbot.selectorLabels" . | nindent 8 }}
       annotations:
         checksum/caddy: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum | quote }}
-        {{- if $ssh.enabled }}
-        {{- if $ssh.existingSecret }}
-        {{- with $ssh.revision }}
-        openmausbot.k8s-at-home/ssh-authorized-keys-revision: {{ . | quote }}
-        {{- end }}
-        {{- else }}
+        {{- if and $ssh.enabled (not $ssh.existingSecret) }}
         checksum/ssh-authorized-keys: {{ include "openmausbot.sshAuthorizedKeys" $ssh | sha256sum | quote }}
-        {{- end }}
-        {{- end }}
-        {{- if and $sshCredentials.existingSecret $sshCredentials.revision }}
-        openmausbot.k8s-at-home/ssh-credentials-revision: {{ $sshCredentials.revision | quote }}
-        {{- end }}
-        {{- if and .Values.magpie.enabled .Values.magpie.providers.revision }}
-        openmausbot.k8s-at-home/magpie-providers-revision: {{ .Values.magpie.providers.revision | quote }}
         {{- end }}
     spec:
       automountServiceAccountToken: false
