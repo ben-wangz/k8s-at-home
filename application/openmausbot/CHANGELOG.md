@@ -1,6 +1,6 @@
 # Changelog
 
-## Chart 0.1.12
+## Unreleased
 
 - Add opt-in creation or selection of a dedicated Pod ServiceAccount. Token automount stays off by default and requires a ServiceAccount selection when enabled.
 - Add a read-only `develop` namespace RBAC values example.
