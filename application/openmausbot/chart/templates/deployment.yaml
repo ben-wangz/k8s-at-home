@@ -241,7 +241,16 @@ spec:
         - name: server
           image: {{ $serverImage | quote }}
           imagePullPolicy: {{ .Values.server.image.pullPolicy }}
+          {{- if $ssh.enabled }}
+          ports:
+            - name: ssh
+              containerPort: 2222
+          {{- end }}
           env:
+            {{- if $ssh.enabled }}
+            - name: OPENMAUSBOT_SSHD_ENABLED
+              value: "true"
+            {{- end }}
             - name: OMB_LAN
               value: "0"
             - name: OMB_TUNNEL_SOCKET
@@ -298,6 +307,12 @@ spec:
               mountPath: /data
             - name: socket
               mountPath: /run/openmausbot
+            {{- if $ssh.enabled }}
+            - name: ssh-authorized-keys
+              mountPath: /etc/openmausbot/ssh-authorized
+              subPath: keys
+              readOnly: true
+            {{- end }}
             {{- if $sshCredentials.existingSecret }}
             - name: ssh-credentials
               mountPath: /data/.ssh/id_ed25519
@@ -349,40 +364,6 @@ spec:
             {{- with .Values.caddy.extraVolumeMounts }}
             {{- include "common.tplvalues.render" (dict "value" . "context" $) | nindent 12 }}
             {{- end }}
-        {{- if $ssh.enabled }}
-        - name: ssh
-          image: {{ $serverImage | quote }}
-          imagePullPolicy: {{ .Values.server.image.pullPolicy }}
-          command: ["/usr/bin/tini", "-s", "--"]
-          args: ["/usr/local/bin/openmausbot-sshd"]
-          securityContext:
-            allowPrivilegeEscalation: false
-            capabilities:
-              drop: ["ALL"]
-          {{- with $ssh.resources }}
-          resources:
-            {{- toYaml . | nindent 12 }}
-          {{- end }}
-          ports:
-            - name: ssh
-              containerPort: 2222
-          startupProbe:
-            tcpSocket:
-              port: ssh
-            periodSeconds: 5
-            failureThreshold: 12
-          livenessProbe:
-            tcpSocket:
-              port: ssh
-            periodSeconds: 15
-          volumeMounts:
-            - name: data
-              mountPath: /data
-            - name: ssh-authorized-keys
-              mountPath: /etc/openmausbot/ssh-authorized
-              subPath: keys
-              readOnly: true
-        {{- end }}
       volumes:
         - name: data
           persistentVolumeClaim:

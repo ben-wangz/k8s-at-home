@@ -46,6 +46,7 @@ RUN set -eu; \
 RUN printf '%s\n' 'export PATH="/usr/local/go/bin:$PATH"' > /etc/profile.d/openmausbot-go.sh
 COPY --chmod=0644 application/openmausbot/container/sshd_config /etc/openmausbot/sshd_config
 COPY --chmod=0755 application/openmausbot/container/ssh-entrypoint.sh /usr/local/bin/openmausbot-sshd
+COPY --chmod=0755 application/openmausbot/container/openmausbot-entry.sh /usr/local/bin/openmausbot-entry.sh
 RUN npm install --global --no-audit --no-fund --cache /tmp/claude-npm-cache \
       "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
     && rm -rf /tmp/claude-npm-cache
@@ -70,3 +71,6 @@ RUN set -eu; \
     oras version
 USER maus
 RUN HOME=/tmp claude --version
+
+ENTRYPOINT ["tini", "-s", "--", "/usr/local/bin/openmausbot-entry.sh"]
+CMD ["node", "dist-server/server-launcher.js"]

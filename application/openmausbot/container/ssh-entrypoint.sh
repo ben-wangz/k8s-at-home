@@ -33,4 +33,7 @@ if [ ! -f "$host_key" ] || [ ! -r "$host_key" ]; then
 fi
 chmod 0600 "$host_key"
 /usr/sbin/sshd -t -f "$config"
+if [ "${1:-}" = --check ]; then
+    exit 0
+fi
 exec /usr/sbin/sshd -D -e -f "$config"
