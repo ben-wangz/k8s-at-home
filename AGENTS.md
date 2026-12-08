@@ -24,7 +24,7 @@
 ## Commit Messages
 - Commit messages should describe only the code/doc changes.
 - Do not include unrelated metadata.
-- Never create a commit or push changes without explicit user approval.
+- Never push changes without explicit user approval.
 
 ## Version Management
 - Use `forgekit` to modify version numbers for artifacts built or released by this repository, including chart package versions, repository-owned image tags, and binary/module versions.
