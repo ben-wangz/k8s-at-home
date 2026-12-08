@@ -2,6 +2,11 @@
 {{- include "common.labels.standard" (dict "customLabels" .Values.commonLabels "context" .) -}}
 {{- end -}}
 
+{{- define "openmausbot.serviceAccountName" -}}
+{{- $account := .Values.serviceAccount | default dict -}}
+{{- default (include "common.names.fullname" .) $account.name -}}
+{{- end -}}
+
 {{- define "openmausbot.sshName" -}}
 {{- printf "%s-ssh" (include "common.names.fullname" . | trunc 59 | trimSuffix "-") -}}
 {{- end -}}

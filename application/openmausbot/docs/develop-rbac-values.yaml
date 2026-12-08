@@ -1,0 +1,36 @@
+# Use this example with a dedicated ServiceAccount. Never bind the default ServiceAccount.
+serviceAccount:
+  create: true
+  automountToken: true
+
+extraDeploy:
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: openmausbot-pod-reader
+      namespace: develop
+    rules:
+      - apiGroups: [""]
+        resources: [pods]
+        verbs: [get, list]
+  - |
+    {{- if not .Values.serviceAccount.create -}}
+    {{- fail "the develop RBAC example requires serviceAccount.create=true" -}}
+    {{- end -}}
+    {{- $name := include "openmausbot.serviceAccountName" . -}}
+    {{- if eq $name "default" -}}
+    {{- fail "the develop RBAC example requires a ServiceAccount name other than default" -}}
+    {{- end -}}
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: openmausbot-pod-reader
+      namespace: develop
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: Role
+      name: openmausbot-pod-reader
+    subjects:
+      - kind: ServiceAccount
+        name: {{ $name | quote }}
+        namespace: {{ .Release.Namespace | quote }}

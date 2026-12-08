@@ -8,6 +8,12 @@ commonLabels: {}
 imagePullSecrets: []
 extraVolumes: []
 
+serviceAccount:
+  create: false
+  name: ""
+  annotations: {}
+  automountToken: false
+
 server:
   image:
     registry: ghcr.io

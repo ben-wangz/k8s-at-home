@@ -1,12 +1,26 @@
 FROM ghcr.io/milind-soni/openmausbot:v0.1.192
 
 ARG CLAUDE_CODE_VERSION=stable
+# Pinned from https://dl.k8s.io/release/stable.txt on 2026-12-08.
+ARG KUBECTL_VERSION=v1.37.3
+ARG TARGETARCH
 USER root
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends openssh-server tmux \
+    && apt-get install -y --no-install-recommends ca-certificates curl openssh-server tmux \
     && rm -f /etc/ssh/ssh_host_*_key /etc/ssh/ssh_host_*_key.pub \
     && install -d -m 0755 /run/sshd \
     && rm -rf /var/lib/apt/lists/*
+RUN set -eu; \
+    target_arch="${TARGETARCH:-$(dpkg --print-architecture)}"; \
+    workdir="$(mktemp -d)"; \
+    trap 'rm -rf "$workdir"' EXIT; \
+    url="https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${target_arch}/kubectl"; \
+    curl -fsSL --retry 3 -o "$workdir/kubectl" "$url"; \
+    curl -fsSL --retry 3 -o "$workdir/kubectl.sha256" "$url.sha256"; \
+    checksum="$(cat "$workdir/kubectl.sha256")"; \
+    test "${#checksum}" -eq 64; \
+    printf '%s  %s\n' "$checksum" "$workdir/kubectl" | sha256sum --strict --check -; \
+    install -m 0755 "$workdir/kubectl" /usr/local/bin/kubectl
 COPY --chmod=0644 application/openmausbot/container/sshd_config /etc/openmausbot/sshd_config
 COPY --chmod=0755 application/openmausbot/container/ssh-entrypoint.sh /usr/local/bin/openmausbot-sshd
 RUN npm install --global --no-audit --no-fund --cache /tmp/claude-npm-cache \

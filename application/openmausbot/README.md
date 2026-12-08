@@ -82,6 +82,28 @@ kubectl -n openmausbot exec -it deployment/openmausbot -c server -- tmux new-ses
 
 Detach with `Ctrl-b` followed by `d`, then rerun the command to reconnect. From an SSH shell, run `tmux new-session -A -s workspace`. The server and SSH containers keep separate sessions. Each session survives a client disconnect and ends when its container restarts.
 
+## Optional Kubernetes API access
+
+The default values preserve the 0.1.11 Pod configuration. The chart creates no ServiceAccount and the Pod mounts no ServiceAccount token. To use a dedicated ServiceAccount, enable `serviceAccount.create` or supply the name of an existing ServiceAccount in the release namespace.
+
+| Parameter | Description | Default |
+| --- | --- | --- |
+| `serviceAccount.create` | Create a dedicated ServiceAccount for this release. | `false` |
+| `serviceAccount.name` | Name to create or reference. When creating with an empty name, use the chart's generated fullname. | `""` |
+| `serviceAccount.annotations` | Annotations on the ServiceAccount created by the chart. | `{}` |
+| `serviceAccount.automountToken` | Mount the selected ServiceAccount's token in the Pod. Requires a created or explicitly named ServiceAccount. | `false` |
+
+The token is available to containers throughout the Pod when automount is enabled. Grant only the permissions the workspace needs. Always bind permissions to the dedicated ServiceAccount. Never bind them to the `default` ServiceAccount.
+
+The [read-only `develop` example](docs/develop-rbac-values.yaml) creates a ServiceAccount in the release namespace and uses `extraDeploy` to grant permission to get and list Pods in the existing `develop` namespace. The deployer needs permission to create the Role and RoleBinding there and grant the listed permissions. Choose distinct Role and RoleBinding names if multiple releases use the example.
+
+```sh
+helm template openmausbot application/openmausbot/chart --namespace openmausbot \
+  -f application/openmausbot/docs/develop-rbac-values.yaml
+```
+
+The server Containerfile installs a pinned `kubectl`. To use it, select a `server.image` tag or digest built from this updated Containerfile. Keep the client within one minor version of the Kubernetes API server.
+
 ## Outbound SSH credentials
 
 To give OpenMausBot an identity for outbound SSH or Git connections, create a Secret in the release namespace with the private and public key files and reference it in values. The Secret keys default to `id_ed25519` and `id_ed25519.pub`. Set `server.ssh.credentials.privateKeyKey` and `server.ssh.credentials.publicKeyKey` if the Secret uses other key names.

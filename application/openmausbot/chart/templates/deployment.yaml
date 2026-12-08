@@ -1,11 +1,20 @@
 {{- $name := include "common.names.fullname" . -}}
 {{- $serverImage := include "common.images.image" (dict "imageRoot" .Values.server.image "global" .Values.global "chart" .Chart) -}}
+{{- $caddyConfig := include (print $.Template.BasePath "/configmap.yaml") . -}}
+{{- /* Keep the 0.1.11 checksum when only the chart version label changes. */ -}}
+{{- $chartLabel := printf "\n    helm.sh/chart: %s\n" (include "common.names.chart" .) -}}
+{{- $caddyChecksum := $caddyConfig | replace $chartLabel "\n    helm.sh/chart: openmausbot-0.1.11\n" | sha256sum -}}
 {{- $serverExtraEnv := include "common.tplvalues.render" (dict "value" .Values.server.extraEnvVars "context" $) -}}
 {{- $serverEnvFrom := include "openmausbot.extraEnvFrom" (dict "component" .Values.server "context" $) -}}
 {{- $serverSecurityContext := include "common.compatibility.renderSecurityContext" (dict "secContext" .Values.server.securityContext "context" $) -}}
 {{- $bootstrapClaude := and .Values.magpie.enabled .Values.magpie.claudeCode.enabled -}}
 {{- $ssh := .Values.server.ssh.sshd -}}
 {{- $sshCredentials := .Values.server.ssh.credentials -}}
+{{- $account := .Values.serviceAccount | default dict -}}
+{{- $useServiceAccount := or $account.create $account.name -}}
+{{- if and $account.automountToken (not $useServiceAccount) -}}
+{{- fail "serviceAccount.automountToken=true requires serviceAccount.create=true or serviceAccount.name set to an existing ServiceAccount" -}}
+{{- end -}}
 {{- if and .Values.magpie.enabled (not (semverCompare ">=1.29.0-0" .Capabilities.KubeVersion.Version)) -}}
 {{- fail "magpie.enabled requires Kubernetes 1.29 or newer with native sidecar containers enabled" -}}
 {{- end -}}
@@ -57,12 +66,17 @@ spec:
       labels:
         {{- include "openmausbot.selectorLabels" . | nindent 8 }}
       annotations:
-        checksum/caddy: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum | quote }}
+        checksum/caddy: {{ $caddyChecksum | quote }}
         {{- if and $ssh.enabled (not $ssh.existingSecret) }}
         checksum/ssh-authorized-keys: {{ include "openmausbot.sshAuthorizedKeys" $ssh | sha256sum | quote }}
         {{- end }}
     spec:
+      {{- if $useServiceAccount }}
+      serviceAccountName: {{ include "openmausbot.serviceAccountName" . | quote }}
+      automountServiceAccountToken: {{ $account.automountToken | default false }}
+      {{- else }}
       automountServiceAccountToken: false
+      {{- end }}
       securityContext:
         runAsNonRoot: true
         # Caddy matches the server UID so it can connect to the server-owned socket.
