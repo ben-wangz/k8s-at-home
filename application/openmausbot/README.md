@@ -82,6 +82,10 @@ kubectl -n openmausbot exec -it deployment/openmausbot -c server -- tmux new-ses
 
 Detach with `Ctrl-b` followed by `d`, then rerun the command to reconnect. From an SSH shell, run `tmux new-session -A -s workspace`. The server and SSH containers keep separate sessions. Each session survives a client disconnect and ends when its container restarts.
 
+## Bundled CLI tools
+
+The bundled server image includes `curl`, `git`, `gh`, `jq`, Debian's jq-based `yq`, `less`, `sudo`, `telnet`, `unzip`, `vim`, `skopeo`, `oras`, and `go`. Go is installed in `/usr/local/go` and available on `PATH`, including in SSH sessions. Node.js and npm come from the upstream base image. The image grants `maus` passwordless `sudo` when the runtime permits privilege escalation. The default Helm server and SSH containers block privilege escalation.
+
 ## Optional Kubernetes API access
 
 The default values preserve the 0.1.11 Pod configuration. The chart creates no ServiceAccount and the Pod mounts no ServiceAccount token. To use a dedicated ServiceAccount, enable `serviceAccount.create` or supply the name of an existing ServiceAccount in the release namespace.

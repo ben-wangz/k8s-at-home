@@ -3,12 +3,21 @@ FROM ghcr.io/milind-soni/openmausbot:v0.1.192
 ARG CLAUDE_CODE_VERSION=stable
 # Pinned from https://dl.k8s.io/release/stable.txt on 2026-12-08.
 ARG KUBECTL_VERSION=v1.37.3
+# Go toolchain pin selected on 2026-12-08.
+ARG GO_VERSION=1.27.2
+ARG GO_DOWNLOAD_BASE=https://dl.google.com/go
+ARG GO_CHECKSUM_API=https://go.dev/dl/?mode=json&include=all
 ARG TARGETARCH
 USER root
+ENV PATH=/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl openssh-server tmux \
+    && apt-get install -y --no-install-recommends \
+        ca-certificates curl git gh jq less openssh-server sudo telnet tmux unzip vim skopeo yq \
     && rm -f /etc/ssh/ssh_host_*_key /etc/ssh/ssh_host_*_key.pub \
     && install -d -m 0755 /run/sshd \
+    && printf 'maus ALL=(ALL) NOPASSWD:ALL\n' > /etc/sudoers.d/maus \
+    && chmod 0440 /etc/sudoers.d/maus \
+    && visudo -cf /etc/sudoers.d/maus \
     && rm -rf /var/lib/apt/lists/*
 RUN set -eu; \
     target_arch="${TARGETARCH:-$(dpkg --print-architecture)}"; \
@@ -21,10 +30,43 @@ RUN set -eu; \
     test "${#checksum}" -eq 64; \
     printf '%s  %s\n' "$checksum" "$workdir/kubectl" | sha256sum --strict --check -; \
     install -m 0755 "$workdir/kubectl" /usr/local/bin/kubectl
+RUN set -eu; \
+    target_arch="${TARGETARCH:-$(dpkg --print-architecture)}"; \
+    workdir="$(mktemp -d)"; \
+    trap 'rm -rf "$workdir"' EXIT; \
+    tarball="go${GO_VERSION}.linux-${target_arch}.tar.gz"; \
+    curl -fsSL --retry 3 -o "$workdir/go.tar.gz" "${GO_DOWNLOAD_BASE}/${tarball}"; \
+    curl -fsSL --retry 3 --compressed -o "$workdir/releases.json" "$GO_CHECKSUM_API"; \
+    checksum="$(jq -er --arg f "$tarball" '.[] | .files[] | select(.filename == $f) | .sha256' "$workdir/releases.json")"; \
+    test "${#checksum}" -eq 64; \
+    printf '%s  %s\n' "$checksum" "$workdir/go.tar.gz" | sha256sum --strict --check -; \
+    tar -C /usr/local -xzf "$workdir/go.tar.gz"; \
+    go version
+# Debian login shells reset PATH in /etc/profile before loading profile.d.
+RUN printf '%s\n' 'export PATH="/usr/local/go/bin:$PATH"' > /etc/profile.d/openmausbot-go.sh
 COPY --chmod=0644 application/openmausbot/container/sshd_config /etc/openmausbot/sshd_config
 COPY --chmod=0755 application/openmausbot/container/ssh-entrypoint.sh /usr/local/bin/openmausbot-sshd
 RUN npm install --global --no-audit --no-fund --cache /tmp/claude-npm-cache \
       "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
     && rm -rf /tmp/claude-npm-cache
+# nodejs and npm come from the node:24-bookworm-slim base image.
+RUN node --version && npm --version
+ARG ORAS_VERSION=1.3.5
+ARG ORAS_DOWNLOAD_BASE=https://github.com/oras-project/oras/releases/download
+# Verify the upstream archive before extracting the executable.
+RUN set -eu; \
+    target_arch="${TARGETARCH:-$(dpkg --print-architecture)}"; \
+    workdir="$(mktemp -d)"; \
+    trap 'rm -rf "$workdir"' EXIT; \
+    tarball="oras_${ORAS_VERSION}_linux_${target_arch}.tar.gz"; \
+    release_url="${ORAS_DOWNLOAD_BASE}/v${ORAS_VERSION}"; \
+    curl -fsSL --retry 3 -o "$workdir/$tarball" "${release_url}/${tarball}"; \
+    curl -fsSL --retry 3 -o "$workdir/checksums.txt" "${release_url}/oras_${ORAS_VERSION}_checksums.txt"; \
+    checksum="$(awk -v archive="$tarball" '$2 == archive { print $1 }' "$workdir/checksums.txt")"; \
+    test "${#checksum}" -eq 64; \
+    printf '%s  %s\n' "$checksum" "$workdir/$tarball" | sha256sum --strict --check -; \
+    tar -C "$workdir" -xzf "$workdir/$tarball" oras; \
+    install -m 0755 "$workdir/oras" /usr/local/bin/oras; \
+    oras version
 USER maus
 RUN HOME=/tmp claude --version

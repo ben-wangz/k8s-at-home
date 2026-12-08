@@ -14,3 +14,4 @@ DisableForwarding yes
 PermitUserRC no
 PermitTTY yes
 Subsystem sftp internal-sftp
+SetEnv PATH=/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
