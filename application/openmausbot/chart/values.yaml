@@ -18,7 +18,7 @@ server:
   image:
     registry: ghcr.io
     repository: ben-wangz/k8s-at-home-openmausbot-server
-    tag: "0.1.6"
+    tag: "0.1.7"
     digest: ""
     pullPolicy: IfNotPresent
   turnsMaxRunning: 2
