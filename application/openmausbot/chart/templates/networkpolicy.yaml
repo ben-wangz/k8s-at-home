@@ -1,5 +1,4 @@
 {{- if .Values.networkPolicy.enabled }}
-{{- $ssh := include "openmausbot.sshValues" . | fromYaml -}}
 {{- if empty .Values.networkPolicy.ingressFrom }}
 {{- fail "networkPolicy.ingressFrom must identify the allowed proxy peers" }}
 {{- end }}
@@ -21,7 +20,7 @@ spec:
       ports:
         - protocol: TCP
           port: 8080
-    {{- if and $ssh.enabled .Values.networkPolicy.sshIngressFrom }}
+    {{- if and .Values.server.ssh.sshd.enabled .Values.networkPolicy.sshIngressFrom }}
     - from:
         {{- include "common.tplvalues.render" (dict "value" .Values.networkPolicy.sshIngressFrom "context" $) | nindent 8 }}
       ports:

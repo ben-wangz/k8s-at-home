@@ -39,27 +39,27 @@ If your CNI enforces NetworkPolicy, you can set `networkPolicy.enabled` with `ne
 
 ## Optional SSH access
 
-Set `server.ssh.enabled=true` to run the SSH container in the workspace Pod. Supply public keys in `server.ssh.authorizedKeys`, one complete public key per entry. Helm renders the list as `authorized_keys` in a ConfigMap. An init container copies the file to a private directory on an `emptyDir` for OpenSSH's `StrictModes` checks.
+Set `server.ssh.sshd.enabled=true` to run the SSH container in the workspace Pod. Supply public keys in `server.ssh.sshd.authorizedKeys`, one complete public key per entry. Helm renders the list as `authorized_keys` in a ConfigMap. An init container copies the file to a private directory on an `emptyDir` for OpenSSH's `StrictModes` checks.
 
 ```yaml
 server:
   ssh:
-    enabled: true
-    authorizedKeys:
-      - "ssh-ed25519 <first-public-key> laptop"
-      - "ssh-ed25519 <second-public-key> desktop"
+    sshd:
+      enabled: true
+      authorizedKeys:
+        - "ssh-ed25519 <first-public-key> laptop"
+        - "ssh-ed25519 <second-public-key> desktop"
 ```
 
-To supply an existing Secret, create it in the release namespace with an `authorized_keys` entry containing one key per line. Set `server.ssh.existingSecret` and keep `server.ssh.authorizedKeys` empty.
+To supply an existing Secret, create it in the release namespace with an `authorized_keys` entry containing one key per line. Set `server.ssh.sshd.existingSecret` and keep `server.ssh.sshd.authorizedKeys` empty. Enabled SSH requires exactly one source.
 
 ```yaml
 server:
   ssh:
-    enabled: true
-    existingSecret: workspace-ssh-access
+    sshd:
+      enabled: true
+      existingSecret: workspace-ssh-access
 ```
-
-The chart also accepts the legacy top-level `ssh` block, including `existingSecret` and `revision`. When migrating, move its settings into `server.ssh` and remove the old block from all values sources. For Helm CLI upgrades, supply the full migrated values with `--reset-values` if the release previously reused values. When migrating from an externally managed Secret to inline public keys, keep the workspace PVC and remove the old Secret after verifying SSH access on the replacement Pod.
 
 SSH listens on port 2222 in the Pod. The separate `<fullname>-ssh` ClusterIP Service uses `service.ssh.port`, which defaults to 22. When using NetworkPolicy, configure `networkPolicy.sshIngressFrom` for clients connecting via the Pod network. Kubernetes users with port-forward access can connect through the Service.
 
@@ -70,21 +70,26 @@ ssh -p 2222 maus@127.0.0.1
 
 Run the SSH command in another terminal. SSH shell and SFTP sessions run as `maus` in the SSH container and share the workspace at `/data`. Each authorized key grants workspace administrator access. A custom `server.image` must contain the SSH entry script and OpenSSH when this feature is enabled.
 
-An upgrade that changes inline keys replaces the Pod automatically. For an existing Secret, update it and change `server.ssh.revision` to a new value or restart the Deployment. The replacement Pod loads the new keys. Pod replacement closes active SSH sessions. The server host key lives at `/data/.openmausbot-ssh/ssh_host_ed25519_key` and follows the workspace PVC across Pod replacements. To remove SSH access, set `server.ssh.enabled=false` and upgrade the release. Re-enabling SSH on the same claim reuses the host key.
+An upgrade that changes inline keys replaces the Pod automatically. The server host key lives at `/data/.openmausbot-ssh/ssh_host_ed25519_key` and follows the workspace PVC across Pod replacements. To remove SSH access, set `server.ssh.sshd.enabled=false` and upgrade the release. Re-enabling SSH on the same claim reuses the host key.
 
 ## Outbound SSH credentials
 
-To give OpenMausBot an identity for outbound SSH or Git connections, create a Secret in the release namespace with the private and public key files and reference it in values. The Secret keys default to `id_ed25519` and `id_ed25519.pub`. Set `server.sshCredentials.privateKeyKey` and `server.sshCredentials.publicKeyKey` if the Secret uses other key names.
+To give OpenMausBot an identity for outbound SSH or Git connections, create a Secret in the release namespace with the private and public key files and reference it in values. The Secret keys default to `id_ed25519` and `id_ed25519.pub`. Set `server.ssh.credentials.privateKeyKey` and `server.ssh.credentials.publicKeyKey` if the Secret uses other key names.
 
 ```yaml
 server:
-  sshCredentials:
-    existingSecret: workspace-ssh-identity
+  ssh:
+    credentials:
+      existingSecret: workspace-ssh-identity
 ```
 
 The server gets two read-only files in its default SSH directory, with mode `0600` for the private key and `0644` for the public key. The workspace PVC continues to hold `known_hosts` and other SSH files. This feature is independent of inbound SSH.
 
-If you previously mounted these two key files through `extraVolumes` and `server.extraVolumeMounts`, remove those entries in the same upgrade that sets `server.sshCredentials.existingSecret`. Keep the existing workspace PVC. To rotate the credentials, update the Secret and change `server.sshCredentials.revision` to a new value or restart the Deployment.
+If you previously mounted these two key files through `extraVolumes` and `server.extraVolumeMounts`, remove those entries in the same upgrade that sets `server.ssh.credentials.existingSecret`. Keep the existing workspace PVC.
+
+### Migrating SSH values from chart 0.1.9 or earlier
+
+Move flat `server.ssh` settings or the top-level `ssh` block into `server.ssh.sshd`. Move `server.sshCredentials` into `server.ssh.credentials`. Remove the previous keys from all values sources in the same upgrade and keep the existing Secret names and workspace PVC. For a Helm CLI upgrade that previously reused values, pass the complete migrated values with `--reset-values`.
 
 ## Optional magpie gateway
 
@@ -111,13 +116,33 @@ kubectl -n openmausbot exec deployment/openmausbot -c server -- \
 kubectl -n openmausbot exec deployment/openmausbot -c server -- openmausbot models --json
 ```
 
-For GitOps rotation, update the Secret first and then change `magpie.providers.revision` to an opaque value such as `"2"`. This changes a Pod template annotation and triggers a rollout with a fresh catalog. For manual rotation, update the Secret and run `kubectl -n openmausbot rollout restart deployment/openmausbot`. If a controller watches the Secret and restarts the Deployment, configure GitOps reconciliation to preserve the controller's rollout annotation.
-
 ### Upgrading from chart 0.1.2
 
 If you managed providers through the magpie Web UI, export the API-key `providers.json` from the existing deployment and create the Secret before upgrading. Remove `magpie.web` and `magpie.persistence` from your values. If you need data from the old magpie PVC, back it up before upgrading and check how your GitOps controller prunes resources.
 
 Whenever Kubernetes replaces the Pod, the Secret restores `providers.json` in a fresh `emptyDir`, including any routing groups defined in that file. Runtime edits and other local state, such as OAuth sessions, gateway keys, usage records, and caches, last for one Pod. After upgrading or rotating the Secret, check the available models and make a model request from OpenMausBot.
+
+## Secret rotation
+
+With Stakater Reloader watching the release namespace, set `secretReload.enabled=true`. The chart opts the Deployment into reloads for the referenced inbound authorized-keys Secret, outbound credentials Secret, and Magpie providers Secret used by the enabled features. Updating a watched Secret's data replaces the Pod so its init containers load the new values. The single-replica Deployment uses `Recreate`. Web and SSH access briefly pause during a rollout, and active SSH sessions close. [Reloader annotations](https://docs.stakater.com/reloader/main/reference/annotations.html)
+
+Automatic reload is off by default. To rotate manually, update the Secret, then change the corresponding `server.ssh.sshd.revision`, `server.ssh.credentials.revision`, or `magpie.providers.revision` value and sync or upgrade the release. You can also restart the Deployment with `kubectl -n openmausbot rollout restart deployment/openmausbot`.
+
+For Argo CD, install Reloader separately. To watch only the release namespace, install it there with `reloader.watchGlobally: false`. Set `reloader.reloadStrategy: annotations` and configure the OpenMausBot Application to preserve the Pod template annotation during sync. Use the Deployment name and namespace from your release. [Reloader with Argo CD](https://docs.stakater.com/reloader/main/how-to-guides/use-reloader-with-argocd.html) · [Argo CD sync options](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#respect-ignore-differences-configs)
+
+```yaml
+spec:
+  ignoreDifferences:
+    - group: apps
+      kind: Deployment
+      name: openmausbot
+      namespace: openmausbot
+      jsonPointers:
+        - /spec/template/metadata/annotations/reloader.stakater.com~1last-reloaded-from
+  syncPolicy:
+    syncOptions:
+      - RespectIgnoreDifferences=true
+```
 
 ## Container environment and browser sandbox
 

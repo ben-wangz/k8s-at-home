@@ -21,13 +21,18 @@ server:
   extraEnvVarsCM: ""
   extraEnvVarsSecret: ""
   extraVolumeMounts: []
-  # Leave empty to use the default (disabled) or accept legacy top-level ssh values.
-  ssh: {}
-  sshCredentials:
-    existingSecret: ""
-    privateKeyKey: id_ed25519
-    publicKeyKey: id_ed25519.pub
-    revision: ""
+  ssh:
+    sshd:
+      enabled: false
+      authorizedKeys: []
+      existingSecret: ""
+      revision: ""
+      resources: {}
+    credentials:
+      existingSecret: ""
+      privateKeyKey: id_ed25519
+      publicKeyKey: id_ed25519.pub
+      revision: ""
   securityContext:
     allowPrivilegeEscalation: false
     capabilities:
@@ -90,6 +95,9 @@ magpie:
       memory: 256Mi
     limits:
       memory: 512Mi
+
+secretReload:
+  enabled: false
 
 service:
   port: 80

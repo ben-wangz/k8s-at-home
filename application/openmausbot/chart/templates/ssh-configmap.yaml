@@ -1,4 +1,4 @@
-{{- $ssh := include "openmausbot.sshValues" . | fromYaml -}}
+{{- $ssh := .Values.server.ssh.sshd -}}
 {{- if $ssh.enabled -}}
 {{- $authorizedKeys := include "openmausbot.sshAuthorizedKeys" $ssh -}}
 {{- if not $ssh.existingSecret }}

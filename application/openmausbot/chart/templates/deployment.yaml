@@ -4,8 +4,8 @@
 {{- $serverEnvFrom := include "openmausbot.extraEnvFrom" (dict "component" .Values.server "context" $) -}}
 {{- $serverSecurityContext := include "common.compatibility.renderSecurityContext" (dict "secContext" .Values.server.securityContext "context" $) -}}
 {{- $bootstrapClaude := and .Values.magpie.enabled .Values.magpie.claudeCode.enabled -}}
-{{- $ssh := include "openmausbot.sshValues" . | fromYaml -}}
-{{- $sshCredentials := .Values.server.sshCredentials -}}
+{{- $ssh := .Values.server.ssh.sshd -}}
+{{- $sshCredentials := .Values.server.ssh.credentials -}}
 {{- if and .Values.magpie.enabled (not (semverCompare ">=1.29.0-0" .Capabilities.KubeVersion.Version)) -}}
 {{- fail "magpie.enabled requires Kubernetes 1.29 or newer with native sidecar containers enabled" -}}
 {{- end -}}
@@ -28,6 +28,22 @@ metadata:
   name: {{ $name }}
   labels:
     {{- include "openmausbot.labels" . | nindent 4 }}
+  {{- if .Values.secretReload.enabled }}
+  {{- $reloadSecrets := list }}
+  {{- if $sshCredentials.existingSecret }}
+  {{- $reloadSecrets = append $reloadSecrets $sshCredentials.existingSecret }}
+  {{- end }}
+  {{- if and $ssh.enabled $ssh.existingSecret }}
+  {{- $reloadSecrets = append $reloadSecrets $ssh.existingSecret }}
+  {{- end }}
+  {{- if and .Values.magpie.enabled .Values.magpie.providers.existingSecret }}
+  {{- $reloadSecrets = append $reloadSecrets .Values.magpie.providers.existingSecret }}
+  {{- end }}
+  {{- if $reloadSecrets }}
+  annotations:
+    secret.reloader.stakater.com/reload: {{ $reloadSecrets | uniq | join "," | quote }}
+  {{- end }}
+  {{- end }}
 spec:
   replicas: 1
   strategy:
@@ -387,9 +403,9 @@ spec:
             secretName: {{ $sshCredentials.existingSecret | quote }}
             defaultMode: 0440
             items:
-              - key: {{ required "server.sshCredentials.privateKeyKey is required when using SSH credentials" $sshCredentials.privateKeyKey | quote }}
+              - key: {{ required "server.ssh.credentials.privateKeyKey is required when using SSH credentials" $sshCredentials.privateKeyKey | quote }}
                 path: id_ed25519
-              - key: {{ required "server.sshCredentials.publicKeyKey is required when using SSH credentials" $sshCredentials.publicKeyKey | quote }}
+              - key: {{ required "server.ssh.credentials.publicKeyKey is required when using SSH credentials" $sshCredentials.publicKeyKey | quote }}
                 path: id_ed25519.pub
         {{- end }}
         {{- if $ssh.enabled }}
