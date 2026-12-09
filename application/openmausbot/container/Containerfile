@@ -69,6 +69,23 @@ RUN set -eu; \
     tar -C "$workdir" -xzf "$workdir/$tarball" oras; \
     install -m 0755 "$workdir/oras" /usr/local/bin/oras; \
     oras version
+# Pinned on 2026-12-09.
+ARG HELM_VERSION=v3.17.3
+ARG HELM_DOWNLOAD_BASE=https://get.helm.sh
+# Verify the upstream archive before extracting the executable.
+RUN set -eu; \
+    target_arch="${TARGETARCH:-$(dpkg --print-architecture)}"; \
+    workdir="$(mktemp -d)"; \
+    trap 'rm -rf "$workdir"' EXIT; \
+    tarball="helm-${HELM_VERSION}-linux-${target_arch}.tar.gz"; \
+    curl -fsSL --retry 3 -o "$workdir/$tarball" "${HELM_DOWNLOAD_BASE}/${tarball}"; \
+    curl -fsSL --retry 3 -o "$workdir/checksums.txt" "${HELM_DOWNLOAD_BASE}/${tarball}.sha256sum"; \
+    checksum="$(awk -v archive="$tarball" '$2 == archive { print $1 }' "$workdir/checksums.txt")"; \
+    test "${#checksum}" -eq 64; \
+    printf '%s  %s\n' "$checksum" "$workdir/$tarball" | sha256sum --strict --check -; \
+    tar -C "$workdir" -xzf "$workdir/$tarball" "linux-${target_arch}/helm"; \
+    install -m 0755 "$workdir/linux-${target_arch}/helm" /usr/local/bin/helm; \
+    helm version --short
 USER maus
 RUN HOME=/tmp claude --version
 
