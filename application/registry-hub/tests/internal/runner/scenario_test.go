@@ -92,3 +92,32 @@ func TestEveryScenarioConfigurationHasRequiredFixturePlaceholders(t *testing.T) 
 		}
 	}
 }
+
+func TestPostgresRegressionsAreOptIn(t *testing.T) {
+	scenarios := scenarioRegistry()
+	for _, id := range []string{"feature-idle-write-budget", "feature-diagnostic-event-archive"} {
+		scenario, ok := scenarios[id]
+		if !ok || !scenario.BackendS3 {
+			t.Fatalf("%s must have an isolated S3 fixture", id)
+		}
+		for _, selected := range scenario.CaseIDs {
+			for _, defaultCase := range scenarios["feature-minimal"].CaseIDs {
+				if defaultCase == selected {
+					t.Fatalf("default scenario includes opt-in case %s", selected)
+				}
+			}
+		}
+	}
+	run := func(context.Context, testkit.CaseContext) error { return nil }
+	runtime := &Runtime{Scenarios: scenarios, Cases: map[string]testkit.Case{
+		"feature-idle-write-budget":    {Definition: testkit.Definition{ID: "feature-idle-write-budget"}, Run: run},
+		"feature-queue-lease-failover": {Definition: testkit.Definition{ID: "feature-queue-lease-failover", RunAfter: []string{"feature-idle-write-budget"}}, Run: run},
+	}}
+	plan, err := runtime.PlanScenario("feature-idle-write-budget", []string{"feature-queue-lease-failover"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Order) != 1 || plan.Order[0] != "feature-queue-lease-failover" {
+		t.Fatalf("failover selection pulled in idle: %v", plan.Order)
+	}
+}

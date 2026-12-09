@@ -14,7 +14,11 @@ import (
 var caseIDPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}$`)
 
 func LoadDefinition(files fs.FS, implementationID string) (Definition, json.RawMessage, error) {
-	raw, err := fs.ReadFile(files, "case.json")
+	return LoadDefinitionFile(files, "case.json", implementationID)
+}
+
+func LoadDefinitionFile(files fs.FS, filename, implementationID string) (Definition, json.RawMessage, error) {
+	raw, err := fs.ReadFile(files, filename)
 	if err != nil {
 		return Definition{}, nil, fmt.Errorf("read case metadata: %w", err)
 	}

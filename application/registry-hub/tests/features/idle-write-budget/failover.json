@@ -1,0 +1,24 @@
+{
+  "id": "feature-queue-lease-failover",
+  "description": "Verify lease fencing and PostgreSQL-backed gauges on two replicas",
+  "timeoutSeconds": 660,
+  "runAfter": [
+    "feature-idle-write-budget"
+  ],
+  "preconditions": [
+    "The isolated release starts with one Ready backend"
+  ],
+  "assertions": [
+    "Both replicas expose shared gauges matching the PostgreSQL snapshot",
+    "SIGKILL transfers the queue to the surviving replica within 40 seconds with a higher token",
+    "Restore the single Ready backend and original pod template"
+  ],
+  "outputs": [
+    "result.json",
+    "failover.json"
+  ],
+  "requirements": [
+    "develop namespace",
+    "kubectl create pods/exec"
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "id": "feature-idle-write-budget",
+  "description": "Measure idle PostgreSQL writes on a single replica",
+  "timeoutSeconds": 1500,
+  "runAfter": [],
+  "preconditions": [
+    "Fresh bundled PostgreSQL and isolated S3 fixture",
+    "Single healthy backend with no workload producers"
+  ],
+  "assertions": [
+    "Observe at least ten minutes with zero queue starts and finishes",
+    "Assert at most five DML statements per second and record changed rows and WAL rates",
+    "Assert at most one combined queue checkpoint write per 30 seconds",
+    "Assert zero diagnostic gaps and dropped events or batches delta"
+  ],
+  "outputs": [
+    "result.json",
+    "window-*.json"
+  ],
+  "requirements": [
+    "develop namespace",
+    "kubectl create pods/exec"
+  ]
+}

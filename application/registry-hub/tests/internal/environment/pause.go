@@ -18,7 +18,8 @@ func (environment Environment) Pause(ctx context.Context, registration Registrat
 	if err := environment.pauseWorkloads(ctx, registration, registrationUID, "deployment"); err != nil {
 		return err
 	}
-	if registration.ScenarioID == "feature-state-postgres" {
+	switch registration.ScenarioID {
+	case "feature-state-postgres", "feature-idle-write-budget", "feature-diagnostic-event-archive":
 		return environment.pauseWorkloads(ctx, registration, registrationUID, "statefulset")
 	}
 	return nil

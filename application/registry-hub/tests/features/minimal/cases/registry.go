@@ -6,6 +6,7 @@ import (
 	"github.com/ben-wangz/registry-hub-tests/features/diagnostics"
 	featuregc "github.com/ben-wangz/registry-hub-tests/features/gc"
 	historyretention "github.com/ben-wangz/registry-hub-tests/features/history-retention"
+	idlebudget "github.com/ben-wangz/registry-hub-tests/features/idle-write-budget"
 	"github.com/ben-wangz/registry-hub-tests/features/minimal"
 	"github.com/ben-wangz/registry-hub-tests/features/minimal/cases/admin-api"
 	"github.com/ben-wangz/registry-hub-tests/features/minimal/cases/admin-auth"
@@ -89,6 +90,9 @@ func Registry() ([]testkit.Case, error) {
 		upstreamauthtransport.New,
 		backends3.New,
 		statepostgres.New,
+		idlebudget.NewIdle,
+		idlebudget.NewFailover,
+		idlebudget.NewArchive,
 		storageemptydir.New,
 		diagnostics.New,
 		historyretention.New,

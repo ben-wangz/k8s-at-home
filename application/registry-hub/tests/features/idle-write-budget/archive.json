@@ -1,0 +1,20 @@
+{
+  "id": "feature-diagnostic-event-archive",
+  "description": "Archive a synthetic failed event batch and read it back",
+  "timeoutSeconds": 540,
+  "runAfter": [],
+  "preconditions": [
+    "Compaction enabled by isolated Helm values"
+  ],
+  "assertions": [
+    "Compactor publishes an independent generation containing the synthetic failure batch",
+    "The authenticated events API returns the original event after raw source removal"
+  ],
+  "outputs": [
+    "result.json"
+  ],
+  "requirements": [
+    "develop namespace",
+    "kubectl create pods/exec"
+  ]
+}

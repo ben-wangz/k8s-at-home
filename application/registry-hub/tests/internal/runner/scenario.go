@@ -61,6 +61,14 @@ func scenarioRegistry() map[string]ScenarioDefinition {
 			ID: "feature-state-postgres", ConfigPath: "tests/features/state-postgres/config.yaml",
 			CaseIDs: []string{"default-render", "installation", "upstream-persistence-fixture", "feature-state-postgres"},
 		},
+		"feature-idle-write-budget": {
+			ID: "feature-idle-write-budget", ConfigPath: "tests/features/idle-write-budget/config.yaml", BackendS3: true,
+			CaseIDs: []string{"feature-idle-write-budget", "feature-queue-lease-failover"},
+		},
+		"feature-diagnostic-event-archive": {
+			ID: "feature-diagnostic-event-archive", ConfigPath: "tests/features/diagnostic-event-archive/config.yaml", BackendS3: true,
+			CaseIDs: []string{"feature-diagnostic-event-archive"},
+		},
 		"feature-storage-emptydir": {
 			ID: "feature-storage-emptydir", ConfigPath: "tests/features/storage-emptydir/config.yaml",
 			CaseIDs: []string{"default-render", "installation", "feature-storage-emptydir"},

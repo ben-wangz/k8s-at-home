@@ -1,0 +1,29 @@
+global:
+  security:
+    allowInsecureImages: true
+storage:
+  backend: s3
+  state:
+    backend: postgres
+  s3:
+    endpoint: __RUN_S3_ENDPOINT__
+    region: us-east-1
+    bucket: __RUN_BACKEND_S3_BUCKET__
+    prefix: idle-write-budget
+    forcePathStyle: true
+    allowHTTP: true
+    credentialsSecret: __RUN_BACKEND_S3_SECRET__
+    multipartThreshold: 5242880
+    partSize: 5242880
+postgresql:
+  enabled: true
+  image:
+    registry: container-registry-mirror.internal.home.geekcity.tech:32443
+    repository: docker.io/bitnami/postgresql
+    digest: sha256:c5c2e2bddd4547517ad9c67eea9ac60066b259b56402ba40d162182ab552b442
+  primary:
+    extendedConfiguration: |
+      shared_preload_libraries = 'pg_stat_statements'
+    persistence:
+      labels:
+        app.kubernetes.io/instance: "{{ .Release.Name }}"
