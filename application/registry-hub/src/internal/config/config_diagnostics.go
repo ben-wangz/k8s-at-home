@@ -5,6 +5,7 @@ import "time"
 type Diagnostics struct {
 	OrdinaryEventFlushInterval    time.Duration
 	CriticalEventFlushInterval    time.Duration
+	OrdinaryWorkWakeInterval      time.Duration
 	EventBatchDailyBytes          int64
 	EventBatchDailyCount          int64
 	EventBatchGlobalBytes         int64
@@ -37,6 +38,7 @@ func DefaultDiagnostics() Diagnostics {
 	return Diagnostics{
 		OrdinaryEventFlushInterval:    time.Minute,
 		CriticalEventFlushInterval:    5 * time.Second,
+		OrdinaryWorkWakeInterval:      5 * time.Second,
 		EventBatchDailyBytes:          4 << 20,
 		EventBatchDailyCount:          128,
 		EventBatchGlobalBytes:         32 << 20,
@@ -58,12 +60,15 @@ func DefaultDiagnostics() Diagnostics {
 		HistoryCleanupResultRetention: 7 * 24 * time.Hour,
 		HistorySweepInterval:          15 * time.Second,
 		HistorySweepMaxInterval:       5 * time.Minute,
-		RetentionSweepInterval:        15 * time.Second,
+		RetentionSweepInterval:        time.Minute,
 	}
 }
 
 func (c Diagnostics) WithDefaults() Diagnostics {
 	defaults := DefaultDiagnostics()
+	if c.OrdinaryWorkWakeInterval <= 0 {
+		c.OrdinaryWorkWakeInterval = defaults.OrdinaryWorkWakeInterval
+	}
 	if c.OrdinaryEventFlushInterval <= 0 {
 		c.OrdinaryEventFlushInterval = defaults.OrdinaryEventFlushInterval
 	}

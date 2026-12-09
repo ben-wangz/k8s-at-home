@@ -3,11 +3,20 @@ package diagnostics
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"registry-hub/internal/inventory"
 	"registry-hub/internal/storage"
 )
+
+func (log BatchLog) reserveObservation(ctx context.Context, batch EventBatch, reservation EventBatchReservation) error {
+	// Priority events are protected from the observation quota, but still expire with history.
+	if slices.ContainsFunc(batch.Events, PriorityEvent) {
+		return nil
+	}
+	return log.reserve(ctx, batch.ID, reservation)
+}
 
 func (log BatchLog) reserve(ctx context.Context, id string, reservation EventBatchReservation) error {
 	policy := log.Policy

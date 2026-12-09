@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"registry-hub/internal/diagnostics"
+	"registry-hub/internal/storage"
 	"time"
 )
 
@@ -36,10 +37,38 @@ func (s *Service) emitDiagnosticEvent(event diagnostics.Event) {
 	if event.AttemptLayer == "" {
 		event.AttemptLayer = "process_observation"
 	}
+	if diagnostics.PriorityEvent(event) && s.ctx != nil && s.store != nil {
+		s.persistPriorityDiagnosticEvent(event)
+		return
+	}
 	select {
 	case s.diagnosticEvents <- event:
 	default:
 		s.diagnosticEventsDropped.Add(1)
+	}
+}
+
+func (s *Service) persistPriorityDiagnosticEvent(event diagnostics.Event) {
+	ctx, cancel := context.WithTimeout(context.WithValue(s.ctx, diagnosticWriteKey{}, true), 2*time.Second)
+	defer cancel()
+	for delay := 20 * time.Millisecond; ; delay = min(delay*2, 250*time.Millisecond) {
+		_, err := s.appendDiagnosticBatchFenced(ctx, []diagnostics.Event{event}, true)
+		if err == nil {
+			return
+		}
+		if !errors.Is(err, storage.ErrConditionFailed) || ctx.Err() != nil {
+			if s.logger != nil {
+				s.logger.Warn("priority diagnostic event write failed", "event", event, "error_class", diagnosticReason(err))
+			}
+			s.diagnosticEventsDropped.Add(1)
+			return
+		}
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+		case <-timer.C:
+		}
 	}
 }
 

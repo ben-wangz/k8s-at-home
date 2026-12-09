@@ -18,39 +18,37 @@ func newTaskMetricTotals() *taskMetricTotals {
 }
 
 func (t *taskMetricTotals) add(item tasks.Task) {
-	t.Counts[item.Status]++
-	t.AuthorityCounts[string(item.Status)+"\x00"+taskAuthorityClass(item.Authority)]++
+	t.addCount(item, 1, float64(item.RetryCount))
+}
+
+func (t *taskMetricTotals) addCount(item tasks.Task, count int, retries float64) {
+	t.Counts[item.Status] += count
+	t.AuthorityCounts[string(item.Status)+"\x00"+taskAuthorityClass(item.Authority)] += count
 	kind := stableTaskKind(item.Kind)
 	key := kind + "\x00" + string(item.Status)
-	t.KindCounts[key]++
-	t.RetryCounts[key] += float64(item.RetryCount)
+	t.KindCounts[key] += count
+	t.RetryCounts[key] += retries
 	switch item.Status {
 	case tasks.Pending, tasks.Running, tasks.RetryWait:
 		if item.Phase == "solidification" {
-			t.Runnable++
+			t.Runnable += float64(count)
 		}
 	case tasks.WaitingCache, tasks.WaitingDeps, tasks.WaitingQuota, tasks.VerifiedLocal:
-		t.Waiting++
-		t.WaitCounts[stableTaskWaitReason(item.WaitReason)]++
+		t.Waiting += float64(count)
+		t.WaitCounts[stableTaskWaitReason(item.WaitReason)] += count
 	}
 	if item.CancelRequested {
-		t.CancelCounts[stableTaskCancelPhase(item.CancelPhase)]++
+		t.CancelCounts[stableTaskCancelPhase(item.CancelPhase)] += count
 	}
 	if item.RecoveryReason != "" {
-		t.RecoveryUnknown++
+		t.RecoveryUnknown += float64(count)
 	}
 	if item.ErrorClass != "" {
-		t.ErrorCounts[stableTaskErrorClass(item.ErrorClass)]++
+		t.ErrorCounts[stableTaskErrorClass(item.ErrorClass)] += count
 	}
 }
 
 func (s *Service) publishTaskMetricTotals(t *taskMetricTotals) {
-	s.metrics.taskKinds.Reset()
-	s.metrics.taskAuthorities.Reset()
-	s.metrics.taskErrors.Reset()
-	s.metrics.taskWaitReasons.Reset()
-	s.metrics.taskRetries.Reset()
-	s.metrics.taskCancelPhases.Reset()
 	for _, state := range []tasks.State{tasks.Pending, tasks.Running, tasks.RetryWait, tasks.WaitingCache, tasks.WaitingDeps, tasks.WaitingQuota, tasks.VerifiedLocal, tasks.Solidified, tasks.Failed, tasks.Cancelled, tasks.RepairPending} {
 		s.metrics.tasks.WithLabelValues(string(state)).Set(float64(t.Counts[state]))
 		for _, kind := range []string{"root", "blob", "other"} {

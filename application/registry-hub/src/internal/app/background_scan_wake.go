@@ -1,7 +1,9 @@
 package app
 
 import (
+	"context"
 	"registry-hub/internal/diagnostics"
+	"registry-hub/internal/workqueue"
 	"strings"
 	"time"
 )
@@ -55,7 +57,11 @@ func (s *Service) signalSourceRetry(kind string) {
 	}
 }
 
-func (s *Service) signalBackgroundScans(key string, committedAt time.Time) {
+func (s *Service) signalBackgroundScans(ctx context.Context, key string, committedAt time.Time) {
+	if workqueue.OrdinaryTransition(ctx) {
+		s.deferDiagnosticWorkWake(key, committedAt)
+		return
+	}
 	s.queueDiagnosticSourceWake(key, committedAt)
 	switch {
 	case strings.HasPrefix(key, "tasks/state/"):

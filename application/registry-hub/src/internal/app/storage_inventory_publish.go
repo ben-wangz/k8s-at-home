@@ -8,13 +8,17 @@ import (
 )
 
 func (s *Service) publishStorageCollection(ctx context.Context, state *storageCollection) error {
-	if state.UsageMerge.Phase == "" && state.OutputUsage.Objects > 0 {
-		state.Usage[storageUsageKey(state.OutputUsage)] = state.OutputUsage
-		if err := s.flushStorageUsage(ctx, state); err != nil {
-			return err
+	if state.Snapshot.UsageVersion > 0 && state.UsageMerge.Phase == "" {
+		if state.OutputUsage.Objects > 0 {
+			state.Usage[storageUsageKey(state.OutputUsage)] = state.OutputUsage
 		}
-		state.OutputUsage = storageUsage{}
-		return nil
+		if len(state.Usage) > 0 {
+			if err := s.flushStorageUsage(ctx, state); err != nil {
+				return err
+			}
+			state.OutputUsage = storageUsage{}
+			return nil
+		}
 	}
 	if state.Snapshot.UsageVersion > 0 && state.UsageMerge.Phase != "done" {
 		return s.advanceStorageUsageMergeUnit(ctx, state)

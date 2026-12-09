@@ -50,7 +50,7 @@ func (s *Service) runIntentMetrics(ctx context.Context) {
 
 func (s *Service) runProtectionMetrics(ctx context.Context) {
 	cursor := inventory.Cursor{}
-	totals := struct{ Counts, Blockers map[string]float64 }{map[string]float64{}, map[string]float64{}}
+	totals := protectionMetricTotals{map[string]float64{}, map[string]float64{}}
 	s.runMetricSweep(ctx, "protection", &cursor, accumulatorFor(&totals), func(ctx context.Context) (bool, error) {
 		entry, ok, err := cursor.Peek(ctx, s.store, "system/solidification/sessions/", 32)
 		if err != nil {
@@ -70,19 +70,21 @@ func (s *Service) runProtectionMetrics(ctx context.Context) {
 		}
 		return cursor.Done, nil
 	}, func() {
-		s.metrics.protectionSessions.Reset()
-		s.metrics.gcBlockers.Reset()
-		for _, state := range []string{"protected", "anchoring", "stop_requested", "quiescing", "quiesced", "anchored", "recovery_required", "other"} {
-			s.metrics.protectionSessions.WithLabelValues(state).Set(totals.Counts[state])
-		}
-		for _, reason := range []string{"executing", "unanchored", "cancellation", "unknown", "anchored", "other"} {
-			s.metrics.gcBlockers.WithLabelValues(reason).Set(totals.Blockers[reason])
-		}
-		s.publishProtectionQuotas()
+		s.publishProtectionMetricTotals(totals)
 	}, func() {
 		cursor = inventory.Cursor{}
 		totals.Counts, totals.Blockers = map[string]float64{}, map[string]float64{}
 	})
+}
+
+func (s *Service) publishProtectionMetricTotals(totals protectionMetricTotals) {
+	for _, state := range []string{"protected", "anchoring", "stop_requested", "quiescing", "quiesced", "anchored", "recovery_required", "other"} {
+		s.metrics.protectionSessions.WithLabelValues(state).Set(totals.Counts[state])
+	}
+	for _, reason := range []string{"executing", "unanchored", "cancellation", "unknown", "anchored", "other"} {
+		s.metrics.gcBlockers.WithLabelValues(reason).Set(totals.Blockers[reason])
+	}
+	s.publishProtectionQuotas()
 }
 
 func protectionMetricLabels(item protectionSessionRecord) (string, string) {

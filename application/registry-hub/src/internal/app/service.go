@@ -79,6 +79,7 @@ type Service struct {
 	backgroundSlots         chan struct{}
 	backgroundScheduler     *scheduler.Scheduler
 	cleanupTimers           *cleanupTimers
+	queueCheckpoints        *queueCheckpointBuffer
 	backgroundReady         map[string]chan struct{}
 	backgroundWake          map[string]chan struct{}
 	backgroundRetryWake     map[string]chan struct{}
@@ -91,6 +92,7 @@ type Service struct {
 	instanceID              string
 	diagnosticEvents        chan diagnostics.Event
 	diagnosticEventsDropped atomic.Uint64
+	diagnosticWorkWakes     diagnosticWorkWakeBatch
 	diagnosticSourceWakes   chan diagnosticSourceWake
 	diagnosticSourceWakeMu  sync.Mutex
 	diagnosticSourcePending map[string]struct{}
@@ -221,7 +223,7 @@ func New(cfg config.Config, logger *slog.Logger) (*Service, error) {
 	service.uploads = newUploadSessions(store, registry, service.tasks.Leases(), cfg.Limits.UploadIdleTimeout, cfg.Limits.UploadMaxLifetime)
 	service.uploads.attemptObserver = service.emitDiagnosticEvent
 	service.cache.SetOrphanProtection(service.protectCacheObject)
-	service.startBackgroundWorkers(ctx)
+	service.startBackgroundWorkers(ctx, backendStore)
 	service.tasks.Start(ctx)
 	service.metrics.setGateState(gate.State().State)
 	service.refreshReadiness()

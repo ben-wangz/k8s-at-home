@@ -122,6 +122,7 @@ type Config struct {
 	Limits                        Limits
 	Solidification                Solidification
 	Diagnostics                   Diagnostics
+	Background                    Background
 	Inventory                     Inventory
 	RegistryInspection            RegistryInspection
 	CatalogEnabled                bool

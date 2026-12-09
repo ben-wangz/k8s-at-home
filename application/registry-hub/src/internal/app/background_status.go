@@ -54,9 +54,10 @@ func (s *Service) backgroundStatus(ctx context.Context) backgroundStatus {
 			}
 		}()
 	}
+	queueBatch, _, _ := inventory.Read[map[string]queueCheckpointEntry](ctx, s.store, queueBatchKey)
 	for _, kind := range backgroundKinds {
 		read("queue/"+kind, func() error {
-			value, _, err := inventory.Read[workqueue.Status](ctx, s.store, workqueue.Prefix+"status/"+kind+".json")
+			value, err := s.readQueueSummary(ctx, kind, queueBatch)
 			value.Stale = value.ObservedAt.IsZero() || time.Since(value.ObservedAt) > 90*time.Second
 			if value.ErrorEntity != "" {
 				value.ErrorEntity = inventory.ID("diagnostic-entity", value.ErrorEntity)
@@ -71,9 +72,14 @@ func (s *Service) backgroundStatus(ctx context.Context) backgroundStatus {
 			return err
 		})
 	}
-	for _, kind := range []string{"tasks", "cache", "intents", "protection"} {
+	metricSnapshot, _, _ := inventory.Read[reconciledMetrics](ctx, s.store, metricsSnapshotKey)
+	for _, kind := range metricFamilies {
 		read("statistics/"+kind, func() error {
-			value, err := readMetricScanStatus(ctx, s.store, kind)
+			value, ok := metricSnapshot.Statuses[kind]
+			var err error
+			if !ok {
+				value, err = readMetricScanStatus(ctx, s.store, kind)
+			}
 			applyScanFreshness(&value, "statistics_"+kind, time.Now())
 			sanitizeScanStatus(&value)
 			mu.Lock()

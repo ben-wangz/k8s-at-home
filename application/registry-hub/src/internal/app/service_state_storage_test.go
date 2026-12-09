@@ -98,6 +98,7 @@ func runDatabaseStateService(t *testing.T, cfg config.Config) {
 	if _, err := files.Head(ctx, newLease.Key); !errors.Is(err, storage.ErrNotFound) {
 		t.Fatalf("lease state was written to the payload store: %v", err)
 	}
+	requireReconciledMetricsSnapshot(t, service.store)
 }
 
 func TestEmptySQLiteStateCanRestart(t *testing.T) {

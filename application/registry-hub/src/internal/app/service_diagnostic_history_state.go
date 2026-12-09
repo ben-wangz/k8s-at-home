@@ -98,11 +98,14 @@ func (s *Service) recordDiagnosticOutboxGapRange(ctx context.Context, source, ve
 }
 
 func diagnosticCriticalEvent(event diagnostics.Event) bool {
+	if diagnostics.PriorityEvent(event) {
+		return true
+	}
 	if event.AttemptLayer == "process_observation" {
 		return false
 	}
 	switch event.Result {
-	case "failed", "done", "completed", "recovered", "solidified", "anchored", "verified_local":
+	case "done", "completed", "recovered", "solidified", "anchored", "verified_local":
 		return true
 	default:
 		return false

@@ -42,9 +42,15 @@ backend:
     contentAuditSeconds: 86400
     batchSize: 100
     batchTimeoutSeconds: 60
+  background:
+    queueLeaseTTLSeconds: 30
+    queueLeaseRenewalSeconds: 10
+    queueCheckpointSeconds: 30
+    metricsReconcileSeconds: 60
   diagnostics:
     ordinaryEventFlushSeconds: 60
     criticalEventFlushSeconds: 5
+    ordinaryWorkWakeSeconds: 5
     eventBatchDailyBytesLimit: 4194304
     eventBatchDailyCountLimit: 128
     eventBatchGlobalBytesLimit: 33554432
@@ -67,7 +73,7 @@ backend:
     historyCleanupResultRetentionSeconds: 604800
     historySweepIntervalSeconds: 15
     historySweepMaxIntervalSeconds: 300
-    retentionSweepIntervalSeconds: 15
+    retentionSweepIntervalSeconds: 60
     historyProjectionReadsEnabled: false
     fullWorkReceiptCleanupPreview: false
     fullWorkReceiptCleanupEnabled: false

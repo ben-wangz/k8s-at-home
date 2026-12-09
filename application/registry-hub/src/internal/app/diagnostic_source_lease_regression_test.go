@@ -92,6 +92,31 @@ func TestDiagnosticSourceLeaseRecordsStayBoundedAsSourcesRotate(t *testing.T) {
 	}
 }
 
+func TestCollectedDiagnosticOutboxSkipsLeaseAndBatchRescan(t *testing.T) {
+	counter := &diagnosticStorageIOCounter{Store: newFilesystemStore(t)}
+	f := newStagedAcceptanceFixtureWithStore(t, 1<<20, counter)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	source := workqueue.Key("notify", "completed-source")
+	event := diagnostics.Event{ID: diagnostics.ID("event", source), OccurredAt: now, Component: "background", Operation: "notify", Result: "done"}
+	if err := f.service.collectDiagnosticOutboxVersion(ctx, source, "source-v1", []diagnostics.Event{event}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.service.flushDiagnosticPendingPartition(ctx, diagnostics.EventBatchDate(event), true); err != nil {
+		t.Fatal(err)
+	}
+	counter.gets.Store(0)
+	counter.puts.Store(0)
+	counter.lists.Store(0)
+
+	if err := f.service.collectDiagnosticOutboxVersion(ctx, source, "source-v1", []diagnostics.Event{event}); err != nil {
+		t.Fatal(err)
+	}
+	if counter.gets.Load() != 1 || counter.puts.Load() != 0 || counter.lists.Load() != 0 {
+		t.Fatalf("completed outbox rescan used GET=%d PUT=%d LIST=%d; want one receipt GET only", counter.gets.Load(), counter.puts.Load(), counter.lists.Load())
+	}
+}
+
 func TestDiagnosticRetentionDeletesInactiveLegacySourceLeases(t *testing.T) {
 	f := newStagedAcceptanceFixture(t, 1<<20)
 	ctx := context.Background()

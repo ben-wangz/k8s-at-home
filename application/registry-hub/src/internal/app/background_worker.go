@@ -28,7 +28,7 @@ func (s *Service) runBackgroundQueueLeader(ctx context.Context, holder lease.Lea
 	if !admitted {
 		return
 	}
-	prior, _, readErr := inventory.Read[queueSweepCheckpoint](initial, s.store, queueCheckpointKey(kind))
+	prior, readErr := s.readQueueSweep(initial, kind)
 	initialCancel()
 	if readErr == nil {
 		cursor, status, scanFailed, nextRound = prior.Cursor, prior.Status, prior.ScanFailed, prior.NextRound
@@ -36,14 +36,9 @@ func (s *Service) runBackgroundQueueLeader(ctx context.Context, holder lease.Lea
 		s.backgroundEvent(kind, "checkpoint_read_failed", readErr)
 		return
 	}
-	var pollTicks <-chan time.Time
-	if !scheduledCleanupKind(kind) {
-		ticker := time.NewTicker(200 * time.Millisecond)
-		defer ticker.Stop()
-		pollTicks = ticker.C
-	}
+
 	for ctx.Err() == nil {
-		wake := s.waitForQueueTurn(ctx, kind, nextRound, pollTicks)
+		wake := s.waitForQueueTurn(ctx, kind, nextRound, nil)
 		switch wake {
 		case cleanupStopped:
 			return
@@ -57,6 +52,7 @@ func (s *Service) runBackgroundQueueLeader(ctx context.Context, holder lease.Lea
 		admission := queueIdleContext(ctx, idleQueue)
 		unitCtx, release, admitted := s.beginQueueUnit(admission, kind)
 		if !admitted {
+			nextRound = time.Now().Add(time.Second)
 			continue
 		}
 		unitCtx = inventory.WithWriteGuard(unitCtx, func(ctx context.Context) error { return lease.NewManager(s.store).Validate(ctx, holder) })
@@ -170,14 +166,21 @@ func (s *Service) runBackgroundQueueLeader(ctx context.Context, holder lease.Lea
 			checkpointCtx, checkpointCancel := s.backgroundCheckpoint(ctx, kind)
 			status.Complete = cursor.Done && !scanFailed
 			status.Resumability, status.LeaseOwner, status.LeaseFence, status.CheckpointAt = "durable_checkpoint", holder.Owner, holder.FencingToken, time.Now().UTC()
-			if old, _, readErr := inventory.Read[workqueue.Status](checkpointCtx, s.store, workqueue.Prefix+"status/"+kind+".json"); readErr == nil && old.ErrorAt.After(status.ErrorAt) {
+			if old := prior.Status; old.ErrorAt.After(status.ErrorAt) {
 				status.ErrorAt, status.ErrorClass, status.ErrorEntity, status.ErrorRecovered = old.ErrorAt, old.ErrorClass, old.ErrorEntity, old.ErrorRecovered
 				status.ErrorPhase = old.ErrorPhase
 				if previous, readErr := q.Read(checkpointCtx, kind, old.ErrorEntity); readErr == nil {
 					status.ErrorRecovered = previous.State == "done"
 				}
 			}
-			err = s.saveQueueSweep(checkpointCtx, holder, kind, queueSweepCheckpoint{Cursor: cursor, Status: status, ScanFailed: scanFailed, NextRound: nextRound})
+			state := queueSweepCheckpoint{Cursor: cursor, Status: status, ScanFailed: scanFailed, NextRound: nextRound}
+			if s.queueCheckpoints != nil {
+				s.stageQueueSweep(kind, holder, state)
+				err = nil
+			} else {
+				err = s.saveQueueSweep(checkpointCtx, holder, kind, state)
+			}
+			prior.Status = status
 			checkpointCancel()
 			if err != nil {
 				release()

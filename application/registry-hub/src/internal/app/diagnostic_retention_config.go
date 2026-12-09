@@ -25,7 +25,7 @@ func (s *Service) diagnosticBatchPolicy() diagnostics.BatchPolicy {
 func (s *Service) sourceSweepDelay(kind string, idleRounds int, retry bool) time.Duration {
 	diagnosticsConfig := s.diagnosticsConfig()
 	base := diagnosticsConfig.RetentionSweepInterval
-	maximum := min(base*4, time.Minute)
+	maximum := max(base, min(base*4, time.Minute))
 	if strings.HasPrefix(kind, "history_") {
 		base = diagnosticsConfig.HistorySweepInterval
 		maximum = diagnosticsConfig.HistorySweepMaxInterval

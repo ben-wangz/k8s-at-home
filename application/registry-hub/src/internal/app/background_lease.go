@@ -31,6 +31,10 @@ func (s *Service) holdBackgroundLease(parent context.Context, kind string, manag
 }
 
 func holdBackgroundLease(parent context.Context, kind string, manager *lease.Manager, current lease.Lease, ttl time.Duration, report func(string, error)) (context.Context, lease.Lease, func() error, error) {
+	return holdBackgroundLeaseWithRenewal(parent, kind, manager, current, ttl, ttl/3, report)
+}
+
+func holdBackgroundLeaseWithRenewal(parent context.Context, kind string, manager *lease.Manager, current lease.Lease, ttl, renewal time.Duration, report func(string, error)) (context.Context, lease.Lease, func() error, error) {
 	ctx, cancel := context.WithCancel(parent)
 	identity, _ := parent.Value(diagnosticContextKey{}).(backgroundDiagnosticContext)
 	identity.Kind, identity.Scope = kind, "execution"
@@ -40,7 +44,7 @@ func holdBackgroundLease(parent context.Context, kind string, manager *lease.Man
 	ctx = context.WithValue(ctx, diagnosticContextKey{}, identity)
 	done := make(chan error, 1)
 	go func() {
-		err := renewBackgroundLease(ctx, cancel, kind, manager, current, ttl)
+		err := renewBackgroundLease(ctx, cancel, kind, manager, current, ttl, renewal)
 		if err != nil && report != nil {
 			report("lease_renewal_failed", err)
 		}
@@ -87,8 +91,8 @@ func acquireAdmittedBackgroundLease(parent context.Context, kind string, manager
 	return holdBackgroundLease(parent, kind, manager, current, ttl, report)
 }
 
-func renewBackgroundLease(ctx context.Context, cancel context.CancelFunc, kind string, manager *lease.Manager, current lease.Lease, ttl time.Duration) error {
-	ticker := time.NewTicker(ttl / 3)
+func renewBackgroundLease(ctx context.Context, cancel context.CancelFunc, kind string, manager *lease.Manager, current lease.Lease, ttl, renewal time.Duration) error {
+	ticker := time.NewTicker(renewal)
 	defer ticker.Stop()
 	for {
 		select {

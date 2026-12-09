@@ -37,6 +37,11 @@ func (s *Service) signalDiagnosticBatchWake() {
 }
 
 func (s *Service) queueDiagnosticSourceWake(key string, committedAt time.Time) {
+	s.diagnosticWorkWakes.remove(key)
+	s.enqueueDiagnosticSourceWake(key, committedAt)
+}
+
+func (s *Service) enqueueDiagnosticSourceWake(key string, committedAt time.Time) {
 	if s.diagnosticSourceWakes == nil || !diagnosticOutboxSourceKey(key) {
 		return
 	}
@@ -212,5 +217,21 @@ func (s *Service) collectDiagnosticSourceOutbox(ctx context.Context, key string,
 			events[index].TaskID, events[index].IntentID, events[index].TransferID, events[index].ImageID = association.TaskID, association.IntentID, association.TransferID, association.ImageID
 		}
 	}
-	return s.collectDiagnosticOutboxVersion(ctx, key, version, events)
+	err = s.collectDiagnosticOutboxVersion(ctx, key, version, events)
+	last := events[len(events)-1]
+	if last.AttemptLayer != "background_unit" || !diagnostics.PriorityEvent(last) {
+		return err
+	}
+	if err != nil && !errors.Is(err, storage.ErrConditionFailed) {
+		return err
+	}
+	pending, found, pendingErr := s.pendingDiagnosticSource(ctx, key)
+	if pendingErr != nil || !found {
+		return errors.Join(err, pendingErr)
+	}
+	// Preserve source order by flushing any earlier pending range before this failure.
+	if index := eventIndex(events, pending.FirstEventID); index >= 0 {
+		return s.flushDiagnosticPendingPartition(ctx, diagnostics.EventBatchDate(events[index]), true)
+	}
+	return err
 }

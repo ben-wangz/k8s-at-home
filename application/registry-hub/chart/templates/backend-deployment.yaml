@@ -162,8 +162,18 @@ spec:
               value: {{ .Values.backend.inventory.batchSize | quote }}
             - name: REGISTRY_HUB_INVENTORY_BATCH_TIMEOUT_SECONDS
               value: {{ printf "%d" (int64 .Values.backend.inventory.batchTimeoutSeconds) | quote }}
+            - name: REGISTRY_HUB_QUEUE_LEASE_TTL_SECONDS
+              value: {{ printf "%d" (int64 .Values.backend.background.queueLeaseTTLSeconds) | quote }}
+            - name: REGISTRY_HUB_QUEUE_LEASE_RENEWAL_SECONDS
+              value: {{ printf "%d" (int64 .Values.backend.background.queueLeaseRenewalSeconds) | quote }}
+            - name: REGISTRY_HUB_QUEUE_CHECKPOINT_SECONDS
+              value: {{ printf "%d" (int64 .Values.backend.background.queueCheckpointSeconds) | quote }}
+            - name: REGISTRY_HUB_METRICS_RECONCILE_SECONDS
+              value: {{ printf "%d" (int64 .Values.backend.background.metricsReconcileSeconds) | quote }}
             - name: REGISTRY_HUB_DIAGNOSTIC_EVENT_FLUSH_SECONDS
               value: {{ printf "%d" (int64 .Values.backend.diagnostics.ordinaryEventFlushSeconds) | quote }}
+            - name: REGISTRY_HUB_DIAGNOSTIC_WORK_WAKE_SECONDS
+              value: {{ printf "%d" (int64 .Values.backend.diagnostics.ordinaryWorkWakeSeconds) | quote }}
             - name: REGISTRY_HUB_DIAGNOSTIC_EVENT_CRITICAL_FLUSH_SECONDS
               value: {{ printf "%d" (int64 .Values.backend.diagnostics.criticalEventFlushSeconds) | quote }}
             - name: REGISTRY_HUB_DIAGNOSTIC_EVENT_BATCH_DAILY_BYTES_LIMIT

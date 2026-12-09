@@ -45,10 +45,20 @@ func TestDependencyWaitPreservesProgressAndFailureHistory(t *testing.T) {
 			t.Fatal("dependency retained backoff")
 		}
 	}
+	waits := 0
 	for _, event := range job.DiagnosticOutbox {
-		if event.Result == "waiting_dependency" && (event.ErrorClass != "" || event.Retryable) {
-			t.Fatalf("wait reported failure: %+v", event)
+		if event.Result == "waiting_dependency" {
+			waits++
+			if event.ErrorClass != "" || event.Retryable {
+				t.Fatalf("wait reported failure: %+v", event)
+			}
 		}
+		if event.Result == "running" || event.Result == "budget_yield" {
+			t.Fatalf("low-signal queue transition was persisted: %+v", event)
+		}
+	}
+	if waits != 1 {
+		t.Fatalf("repeated dependency wait was archived %d times; want one transition", waits)
 	}
 }
 

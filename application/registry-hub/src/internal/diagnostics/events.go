@@ -81,6 +81,15 @@ func ID(parts ...string) string {
 	return hex.EncodeToString(hash[:])
 }
 
+func PriorityEvent(event Event) bool {
+	switch event.Result {
+	case "failed", "retry_wait", "warning", "error":
+		return true
+	default:
+		return false
+	}
+}
+
 func Record(outbox *[]Event, event Event) {
 	if event.OccurredAt.IsZero() {
 		event.OccurredAt = time.Now().UTC()

@@ -60,7 +60,7 @@ func (q Queue) Enqueue(ctx context.Context, kind, source string, payload any, ob
 	} else if found {
 		return completed, nil
 	}
-	entry, err := q.Store.Put(ctx, Key(kind, job.ID), bytes.NewReader(encoded), int64(len(encoded)), storage.PutOptions{IfAbsent: true})
+	entry, err := q.Store.Put(withOrdinaryTransition(ctx), Key(kind, job.ID), bytes.NewReader(encoded), int64(len(encoded)), storage.PutOptions{IfAbsent: true})
 	if err == nil {
 		job.Version = entry.Version
 		q.notifyRunnable(job)

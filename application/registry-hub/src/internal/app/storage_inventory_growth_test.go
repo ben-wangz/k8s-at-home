@@ -165,8 +165,8 @@ func TestStorageSummaryOnlyInputDoesNotCreateUsageRunsPerPage(t *testing.T) {
 		}
 	}
 	report := collectTestStorage(t, f.service, nil)
-	if report.Cost.SummaryOnlyObjects != 1000 || report.Pages != 1 || report.Cost.OutputObjects > 20 {
-		t.Fatalf("summary-only input amplified output: pages=%d cost=%+v", report.Pages, report.Cost)
+	if report.Cost.SummaryOnlyObjects != 1000 || report.Pages != 1 || report.UsagePages > 2 || report.Cost.OutputObjects > 20 {
+		t.Fatalf("summary-only input amplified output: pages=%d usagePages=%d cost=%+v", report.Pages, report.UsagePages, report.Cost)
 	}
 	category := report.Domains["state"].Categories["storage_inventory_output"]
 	if category.Objects != 1000 {

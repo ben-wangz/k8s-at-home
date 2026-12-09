@@ -158,7 +158,7 @@ func (log BatchLog) appendLocked(ctx context.Context, batch EventBatch, data []b
 			return EventBatch{}, ErrBatchHistoryExpired
 		}
 	}
-	if err := log.reserve(ctx, batch.ID, reservation); err != nil {
+	if err := log.reserveObservation(ctx, batch, reservation); err != nil {
 		return EventBatch{}, err
 	}
 	archived, found, err := ReadArchivedEventBatch(ctx, log.Store, batch.Date, batch.ID)

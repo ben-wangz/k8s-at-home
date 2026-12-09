@@ -75,11 +75,14 @@ func (s *Service) runPeriodicMaintenance(ctx context.Context, kind string, step 
 
 func (s *Service) runMaintenanceLeader(ctx context.Context, holder lease.Lease, kind string, step func(context.Context) (maintenanceProgress, error), cursor ...any) {
 	interval := 5 * time.Second
-	if kind == "storage_inventory" {
+	pacedStorageInventory := kind == "storage_inventory" && s.cfg.State.Backend == "postgres"
+	if pacedStorageInventory {
+		interval = 10 * time.Second
+	} else if kind == "storage_inventory" {
 		interval = 250 * time.Millisecond
 	}
 	var pollTicks <-chan time.Time
-	if !scheduledCleanupKind(kind) {
+	if !scheduledCleanupKind(kind) && !pacedStorageInventory {
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		pollTicks = ticker.C
@@ -135,6 +138,9 @@ func (s *Service) runMaintenanceLeader(ctx context.Context, holder lease.Lease, 
 		if ok {
 			status.LastHeartbeatAt = time.Now().UTC()
 			progress, err := step(bounded)
+			if pacedStorageInventory {
+				nextTurn = time.Now().Add(interval)
+			}
 			if err != nil {
 				s.backgroundEvent(kind, "deferred", err)
 				state.Next = time.Now().Add(state.Delay + time.Duration(time.Now().UnixNano()%int64(state.Delay/4+1)))

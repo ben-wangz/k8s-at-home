@@ -10,7 +10,13 @@ import (
 )
 
 func (c Config) Validate() error {
+	if err := c.Background.validate(); err != nil {
+		return err
+	}
 	diagnostics := c.Diagnostics
+	if interval := diagnostics.OrdinaryWorkWakeInterval; interval != 0 && (interval < time.Second || interval > time.Minute) {
+		return errors.New("ordinary work diagnostic wake interval must be between one and sixty seconds")
+	}
 	if diagnostics.OrdinaryEventFlushInterval != 0 && (diagnostics.OrdinaryEventFlushInterval < time.Second || diagnostics.OrdinaryEventFlushInterval > time.Hour) {
 		return errors.New("REGISTRY_HUB_DIAGNOSTIC_EVENT_FLUSH_SECONDS must be between 1 and 3600 seconds")
 	}

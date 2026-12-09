@@ -105,7 +105,14 @@ func Load() (Config, error) {
 		BatchSize:             int(intValue("REGISTRY_HUB_INVENTORY_BATCH_SIZE", 100)),
 		BatchTimeout:          secondsValue("REGISTRY_HUB_INVENTORY_BATCH_TIMEOUT_SECONDS", 60),
 	}
+	cfg.Background = Background{
+		QueueLeaseTTL:            secondsValue("REGISTRY_HUB_QUEUE_LEASE_TTL_SECONDS", 30),
+		QueueLeaseRenewal:        secondsValue("REGISTRY_HUB_QUEUE_LEASE_RENEWAL_SECONDS", 0),
+		QueueCheckpointInterval:  secondsValue("REGISTRY_HUB_QUEUE_CHECKPOINT_SECONDS", 30),
+		MetricsReconcileInterval: secondsValue("REGISTRY_HUB_METRICS_RECONCILE_SECONDS", 60),
+	}
 	cfg.Diagnostics = Diagnostics{
+		OrdinaryWorkWakeInterval:      secondsValue("REGISTRY_HUB_DIAGNOSTIC_WORK_WAKE_SECONDS", 5),
 		OrdinaryEventFlushInterval:    secondsValue("REGISTRY_HUB_DIAGNOSTIC_EVENT_FLUSH_SECONDS", int64(diagnosticDefaults.OrdinaryEventFlushInterval/time.Second)),
 		CriticalEventFlushInterval:    secondsValue("REGISTRY_HUB_DIAGNOSTIC_EVENT_CRITICAL_FLUSH_SECONDS", int64(diagnosticDefaults.CriticalEventFlushInterval/time.Second)),
 		EventBatchDailyBytes:          intValue("REGISTRY_HUB_DIAGNOSTIC_EVENT_BATCH_DAILY_BYTES_LIMIT", diagnosticDefaults.EventBatchDailyBytes),

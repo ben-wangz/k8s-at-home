@@ -75,9 +75,9 @@ func TestDiagnosticFlushIntentPreservesBatchIdentityAfterOutcomeWriteFailure(t *
 				f.service.cfg.Diagnostics.EventBatchDailyCount = budget.dailyBatches
 				ctx := context.Background()
 				now := time.Now().UTC()
-				first := diagnostics.Event{ID: diagnostics.ID("event", commitMode.name+budget.name+"-first"), OccurredAt: now, Component: "background", Operation: "notify", Result: "failed"}
+				first := diagnostics.Event{ID: diagnostics.ID("event", commitMode.name+budget.name+"-first"), OccurredAt: now, Component: "background", Operation: "notify", Result: "done"}
 				trigger := diagnostics.Event{ID: diagnostics.ID("event", commitMode.name+budget.name+"-trigger"), OccurredAt: now.Add(time.Millisecond), Component: "background", Operation: "notify", Result: "pending"}
-				second := diagnostics.Event{ID: diagnostics.ID("event", commitMode.name+budget.name+"-second"), OccurredAt: now.Add(2 * time.Millisecond), Component: "background", Operation: "notify", Result: "failed"}
+				second := diagnostics.Event{ID: diagnostics.ID("event", commitMode.name+budget.name+"-second"), OccurredAt: now.Add(2 * time.Millisecond), Component: "background", Operation: "notify", Result: "done"}
 				firstSource := workqueue.Key("notify", commitMode.name+budget.name+"-first")
 				triggerSource := workqueue.Key("notify", commitMode.name+budget.name+"-trigger")
 				secondSource := workqueue.Key("notify", commitMode.name+budget.name+"-second")
@@ -161,7 +161,7 @@ func TestDiagnosticLegacyPendingBatchSettlesBeforeSamePriorityAdmission(t *testi
 	f.service.cfg.Diagnostics.EventBatchDailyCriticalCount = 1
 	ctx := context.Background()
 	now := time.Now().UTC()
-	first := diagnostics.Event{ID: diagnostics.ID("event", "legacy-flushed"), OccurredAt: now, Component: "background", Operation: "notify", Result: "failed"}
+	first := diagnostics.Event{ID: diagnostics.ID("event", "legacy-flushed"), OccurredAt: now, Component: "background", Operation: "notify", Result: "done"}
 	second := first
 	second.ID = diagnostics.ID("event", "new-after-upgrade")
 	date := diagnostics.EventBatchDate(first)

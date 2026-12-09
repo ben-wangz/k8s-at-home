@@ -124,6 +124,16 @@ func (s *Service) collectDiagnosticOutboxVersion(ctx context.Context, source, so
 		return nil
 	}
 	ctx = context.WithValue(ctx, diagnosticWriteKey{}, true)
+	if sourceVersion != "" && events[len(events)-1].ID != "" {
+		key := diagnostics.Prefix + "collected/" + diagnostics.ID(source) + ".json"
+		receipt, _, err := inventory.Read[eventCollectionReceipt](ctx, s.store, key)
+		if err != nil && !errors.Is(err, storage.ErrNotFound) {
+			return err
+		}
+		if receipt.SourceVersion == sourceVersion && receipt.LastEventID == events[len(events)-1].ID {
+			return nil
+		}
+	}
 	return s.withDiagnosticSourceFencedLease(ctx, source, func(guarded context.Context) error {
 		return s.collectDiagnosticOutboxVersionLocked(guarded, source, sourceVersion, events)
 	})

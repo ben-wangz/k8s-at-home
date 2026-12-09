@@ -49,18 +49,24 @@ func (s *Service) saveQueueSweep(ctx context.Context, holder lease.Lease, kind s
 }
 
 func (s *Service) runBackgroundQueue(ctx context.Context, kind string, step backgroundStep) {
+	settings := s.cfg.Background.Effective()
+	manager := lease.NewManager(s.store)
+	probeInterval := min(time.Second, settings.QueueLeaseTTL/3)
 	for ctx.Err() == nil {
-		leaderCtx, holder, release, err := s.acquireBackgroundLease(ctx, kind, lease.NewManager(s.store), "background/queue/"+kind, s.instanceID+"/"+requestID(), time.Minute)
+		bounded, finish := backgroundLeaseContext(ctx, kind, "lease_acquisition", backgroundLeaseCallBudget)
+		holder, err := manager.Acquire(bounded, "background/queue/"+kind, s.instanceID+"/"+requestID(), settings.QueueLeaseTTL)
+		finish()
 		if err == nil {
+			leaderCtx, _, release, _ := holdBackgroundLeaseWithRenewal(ctx, kind, manager, holder, settings.QueueLeaseTTL, settings.QueueLeaseRenewal, func(stage string, err error) { s.backgroundEvent(kind, stage, err) })
 			s.runBackgroundQueueLeader(leaderCtx, holder, kind, step)
 			_ = release()
-		} else if !errors.Is(err, errBackgroundAdmissionYield) {
+		} else if !errors.Is(err, lease.ErrHeld) {
 			s.backgroundEvent(kind, "lease_wait", err)
 		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(time.Second):
+		case <-time.After(probeInterval):
 		}
 	}
 }

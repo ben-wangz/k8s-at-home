@@ -143,7 +143,7 @@ type observedStore struct {
 	diagnosticFailure func(context.Context, string, error, time.Time)
 	inventoryNotify   func()
 	inventoryChange   func(context.Context, string, string) error
-	backgroundNotify  func(string, time.Time)
+	backgroundNotify  func(context.Context, string, time.Time)
 	storage.Store
 	metrics *metrics
 	logger  *slog.Logger

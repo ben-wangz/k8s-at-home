@@ -16,6 +16,7 @@ import (
 const storageInventoryRescanInterval = 15 * time.Minute
 const storageInventoryPreviousRetention = 7 * 24 * time.Hour
 const storageInventoryLatestRetention = 14 * 24 * time.Hour
+const storageUsageBufferGroups = 128
 
 func (s *Service) registryInspectionStore(ctx context.Context) (storage.Store, error) {
 	switch s.cfg.RegistryInspection.Backend {
@@ -133,11 +134,6 @@ func (s *Service) advanceStorageCollection(ctx context.Context, state *storageCo
 			for _, object := range state.PendingRows {
 				addStorageUsage(state, object)
 			}
-			if state.Snapshot.UsageVersion > 0 {
-				if err := s.flushStorageUsage(ctx, state); err != nil {
-					return err
-				}
-			}
 			state.Snapshot.Pages++
 			encoded, err := json.Marshal(state.PendingRows)
 			if err != nil {
@@ -148,7 +144,7 @@ func (s *Service) advanceStorageCollection(ctx context.Context, state *storageCo
 		}
 		state.SourceOffset = state.PendingOffset
 		applyStorageOutputSummary(state)
-		if state.Snapshot.UsageVersion > 0 && len(state.Usage) > 0 {
+		if state.Snapshot.UsageVersion > 0 && len(state.Usage) >= storageUsageBufferGroups {
 			if err := s.flushStorageUsage(ctx, state); err != nil {
 				return err
 			}
