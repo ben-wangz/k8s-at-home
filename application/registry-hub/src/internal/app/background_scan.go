@@ -64,10 +64,16 @@ func (s *Service) runSourceSweep(ctx context.Context, kind, prefix string, step 
 	}, nil)
 }
 
+// Resumable sweeps use a longer lease with a 30-second renewal margin.
+const (
+	sourceSweepLeaseTTL     = 3 * time.Minute
+	sourceSweepLeaseRenewal = 150 * time.Second
+)
+
 func (s *Service) runSourceSweepWithState(ctx context.Context, kind, prefix string, step sourceSweepStep, end sourceSweepEnd) {
 	manager := lease.NewManager(s.store)
 	for ctx.Err() == nil {
-		leaderCtx, holder, release, err := s.acquireBackgroundLease(ctx, kind, manager, "background/source/"+kind, s.instanceID+"/"+requestID(), time.Minute)
+		leaderCtx, holder, release, err := s.acquireBackgroundLeaseWithRenewal(ctx, kind, manager, "background/source/"+kind, s.instanceID+"/"+requestID(), sourceSweepLeaseTTL, sourceSweepLeaseRenewal)
 		if err == nil {
 			s.runSourceSweepStateLeader(leaderCtx, holder, kind, prefix, step, end)
 			_ = release()

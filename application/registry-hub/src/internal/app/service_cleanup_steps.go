@@ -58,7 +58,7 @@ type maintenanceProgress struct {
 
 func (s *Service) runPeriodicMaintenance(ctx context.Context, kind string, step func(context.Context) (maintenanceProgress, error), cursor ...any) {
 	for ctx.Err() == nil {
-		leaderCtx, holder, release, err := s.acquireBackgroundLease(ctx, kind, lease.NewManager(s.store), "background/maintenance/"+kind, s.instanceID+"/"+requestID(), time.Minute)
+		leaderCtx, holder, release, err := s.acquireBackgroundLeaseWithRenewal(ctx, kind, lease.NewManager(s.store), "background/maintenance/"+kind, s.instanceID+"/"+requestID(), sourceSweepLeaseTTL, sourceSweepLeaseRenewal)
 		if err == nil {
 			s.runMaintenanceLeader(leaderCtx, holder, kind, step, cursor...)
 			_ = release()
@@ -136,6 +136,7 @@ func (s *Service) runMaintenanceLeader(ctx context.Context, holder lease.Lease, 
 		}
 		bounded, release, ok := s.beginBackgroundUnit(ctx, kind, 15*time.Second)
 		if ok {
+			previous := *status
 			status.LastHeartbeatAt = time.Now().UTC()
 			progress, err := step(bounded)
 			if pacedStorageInventory {
@@ -150,6 +151,12 @@ func (s *Service) runMaintenanceLeader(ctx context.Context, holder lease.Lease, 
 			} else {
 				state.Delay = time.Second
 				state.Next = progress.NextScanAt
+				if !progress.EntityProgress {
+					idleNext := time.Now().Add(idleCheckpointInterval)
+					if idleNext.After(state.Next) {
+						state.Next = idleNext
+					}
+				}
 				status.NextAttemptAt = time.Time{}
 				if progress.EntityProgress {
 					status.ProgressAt = time.Now().UTC()
@@ -173,7 +180,8 @@ func (s *Service) runMaintenanceLeader(ctx context.Context, holder lease.Lease, 
 			if state.Next.After(status.NextScanAt) {
 				status.NextScanAt = state.Next
 			}
-			if !progress.EntityProgress && !progress.RoundComplete && err == nil {
+			if err == nil && !progress.EntityProgress && (!progress.RoundComplete ||
+				previous.Complete && time.Since(previous.CheckpointAt) < idleCheckpointInterval) {
 				release()
 				continue
 			}

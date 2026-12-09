@@ -7,6 +7,12 @@ import (
 	"time"
 )
 
+const (
+	idleCheckpointInterval           = time.Minute
+	sourceIdleCheckpointInterval     = 2 * time.Minute
+	sourceProgressCheckpointInterval = 30 * time.Second
+)
+
 func (s *Service) runSourceScanTurn(ctx context.Context, holder lease.Lease, kind, prefix string, p *sourceSweepCheckpoint, step sourceSweepStep, end sourceSweepEnd, lastSave *time.Time) error {
 	unit, release, ok := s.beginSourceSweepUnit(ctx, kind)
 	if !ok {
@@ -42,6 +48,8 @@ func (s *Service) runSourceScanTurn(ctx context.Context, holder lease.Lease, kin
 	if kind == "diagnostic_retention_events" && p.EventPartitionDate != "" {
 		scanPrefix += p.EventPartitionDate + "/"
 	}
+	previous := p.Status
+	previousRound, previousEntities := p.Round, p.Cursor.Entities
 	p.Status.LastHeartbeatAt = time.Now().UTC()
 	p.Status.Complete = false
 	if err := importSourceSweepBackoff(guarded, s, kind, p, 16); err != nil {
@@ -60,7 +68,9 @@ func (s *Service) runSourceScanTurn(ctx context.Context, holder lease.Lease, kin
 	}
 	forceSave := s.finishSourceScanTurn(guarded, kind, prefix, p, end)
 	p.Status.Processed, p.Status.NextScanAt = p.Cursor.Entities, p.NextRound
-	if forceSave || kind == "quota_waiters" || p.Cursor.Entities == 0 || p.Status.WaitReason != "" || time.Since(*lastSave) >= 5*time.Second {
+	progressed := !p.Status.LastCursorProgressAt.Equal(previous.LastCursorProgressAt)
+	completedWork := p.Round != previousRound && (progressed || previousEntities > 0)
+	if forceSave || completedWork || sourceCheckpointDue(previous, p.Status, progressed, *lastSave, time.Now()) {
 		checkpoint, cancel := s.sourceSweepCheckpointContext(ctx, guarded, kind)
 		p.Status.CheckpointAt = time.Now().UTC()
 		err := s.saveSourceSweep(checkpoint, holder, kind, *p)
@@ -70,7 +80,22 @@ func (s *Service) runSourceScanTurn(ctx context.Context, holder lease.Lease, kin
 		}
 		*lastSave = time.Now()
 	}
+	if p.Round != previousRound && !completedWork && p.Status.Complete && !lastSave.IsZero() {
+		// A skipped empty round still needs a durable freshness sample before it goes stale.
+		if due := lastSave.Add(sourceIdleCheckpointInterval); p.NextRound.After(due) {
+			p.NextRound = due
+		}
+	}
 	return nil
+}
+
+func sourceCheckpointDue(previous, next backgroundScanStatus, progressed bool, lastSave, now time.Time) bool {
+	if lastSave.IsZero() || now.Sub(lastSave) >= sourceIdleCheckpointInterval ||
+		!previous.ErrorAt.Equal(next.ErrorAt) || previous.ErrorRecovered != next.ErrorRecovered ||
+		previous.WaitReason != next.WaitReason || previous.DependencyGeneration != next.DependencyGeneration {
+		return true
+	}
+	return progressed && now.Sub(lastSave) >= sourceProgressCheckpointInterval
 }
 
 func (s *Service) finishSourceScanTurn(ctx context.Context, kind, prefix string, p *sourceSweepCheckpoint, end sourceSweepEnd) bool {

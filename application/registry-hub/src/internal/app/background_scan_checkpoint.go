@@ -32,7 +32,6 @@ type sourceSweepCheckpoint struct {
 	ScanRetries                  int                      `json:"scanRetries"`
 	NextRound                    time.Time                `json:"nextRound"`
 	DiagnosticOutbox             []diagnostics.Event      `json:"diagnosticOutbox,omitempty"`
-	StatusPublishedAt            time.Time                `json:"statusPublishedAt,omitempty"`
 	HistoryIndexBackfillVersion  int                      `json:"historyIndexBackfillVersion,omitempty"`
 	HistoryIndexBackfillComplete bool                     `json:"historyIndexBackfillComplete,omitempty"`
 }
@@ -41,31 +40,11 @@ func sourceSweepKey(kind string) string { return "background/v1/source-checkpoin
 
 func (s *Service) saveSourceSweep(ctx context.Context, holder lease.Lease, kind string, checkpoint sourceSweepCheckpoint) error {
 	ctx = inventory.WithWriteGuard(ctx, func(ctx context.Context) error { return lease.NewManager(s.store).Validate(ctx, holder) })
-	var publishStatus bool
-	if err := inventory.Update(ctx, s.store, sourceSweepKey(kind), func(value *sourceSweepCheckpoint) error {
+	return inventory.Update(ctx, s.store, sourceSweepKey(kind), func(value *sourceSweepCheckpoint) error {
 		if value.Status.Fence > holder.FencingToken {
 			return lease.ErrLost
 		}
-		publishedAt := value.StatusPublishedAt
-		publishStatus = shouldPublishBackgroundStatus(value.Status, checkpoint.Status, publishedAt, time.Now().UTC())
-		if publishStatus {
-			checkpoint.StatusPublishedAt = time.Now().UTC()
-		} else {
-			checkpoint.StatusPublishedAt = publishedAt
-		}
 		*value = checkpoint
-		return nil
-	}); err != nil {
-		return err
-	}
-	if !publishStatus {
-		return nil
-	}
-	return inventory.Update(ctx, s.store, "background/v1/scans/"+kind+".json", func(value *backgroundScanStatus) error {
-		if value.Fence > holder.FencingToken {
-			return lease.ErrLost
-		}
-		*value = checkpoint.Status
 		return nil
 	})
 }

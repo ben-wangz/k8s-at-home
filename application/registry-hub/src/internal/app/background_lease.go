@@ -14,6 +14,10 @@ var errBackgroundAdmissionYield = errors.New("background admission yielded")
 const backgroundLeaseCallBudget = 5 * time.Second
 
 func (s *Service) acquireBackgroundLease(parent context.Context, kind string, manager *lease.Manager, key, owner string, ttl time.Duration) (context.Context, lease.Lease, func() error, error) {
+	return s.acquireBackgroundLeaseWithRenewal(parent, kind, manager, key, owner, ttl, ttl/3)
+}
+
+func (s *Service) acquireBackgroundLeaseWithRenewal(parent context.Context, kind string, manager *lease.Manager, key, owner string, ttl, renewal time.Duration) (context.Context, lease.Lease, func() error, error) {
 	ctx, finish, ok := s.beginBackgroundUnit(parent, kind, backgroundLeaseCallBudget)
 	if !ok {
 		return nil, lease.Lease{}, nil, errBackgroundAdmissionYield
@@ -23,7 +27,7 @@ func (s *Service) acquireBackgroundLease(parent context.Context, kind string, ma
 	if err != nil {
 		return nil, lease.Lease{}, nil, err
 	}
-	return s.holdBackgroundLease(parent, kind, manager, current, ttl)
+	return holdBackgroundLeaseWithRenewal(parent, kind, manager, current, ttl, renewal, func(stage string, err error) { s.backgroundEvent(kind, stage, err) })
 }
 
 func (s *Service) holdBackgroundLease(parent context.Context, kind string, manager *lease.Manager, current lease.Lease, ttl time.Duration) (context.Context, lease.Lease, func() error, error) {

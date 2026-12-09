@@ -15,6 +15,8 @@ type dispatchRepair struct {
 	Fence  uint64           `json:"fence"`
 }
 
+const dispatchRepairKey = dispatchPrefix + "repair.json"
+
 func candidateMatches(task Task, candidate dispatchCandidate) bool {
 	return task.Dispatch != nil && task.Dispatch.Signature == dispatchSignature(task) &&
 		task.Dispatch.Revision == candidate.Revision && task.ID == candidate.TaskID &&
@@ -92,6 +94,22 @@ func (m *Manager) promoteDispatchRetries(ctx context.Context) error {
 }
 
 func (m *Manager) repairDispatchIndex(ctx context.Context, worker int) error {
+	progress, err := m.readDispatchRepair(ctx)
+	if err != nil || time.Now().Before(progress.Next) {
+		return err
+	}
+	// A fresh or previously empty scan needs no lease or checkpoint on an empty source.
+	if progress.Cursor.Entities == 0 && progress.Cursor.Token == "" && len(progress.Cursor.Entries) == 0 {
+		entries, _, readErr := storage.Scan(ctx, m.store, "tasks/state/", "", 1)
+		m.runtimeDispatchReads(0, 0, 1)
+		if readErr != nil {
+			return readErr
+		}
+		if len(entries) == 0 {
+			m.runtimeDispatchCoverage(true, 0)
+			return nil
+		}
+	}
 	holder, err := m.leases.Acquire(ctx, "dispatch-index-repair", m.owner, time.Minute)
 	if errors.Is(err, lease.ErrHeld) {
 		return nil
@@ -100,13 +118,10 @@ func (m *Manager) repairDispatchIndex(ctx context.Context, worker int) error {
 		return err
 	}
 	defer m.leases.Release(context.Background(), holder)
-	const key = dispatchPrefix + "repair.json"
-	progress, _, err := inventory.Read[dispatchRepair](ctx, m.store, key)
-	if err != nil && !errors.Is(err, storage.ErrNotFound) && !errors.Is(err, storage.ErrCorruptObject) {
+	// Another process may have finished the round after the read-only probe.
+	progress, err = m.readDispatchRepair(ctx)
+	if err != nil || time.Now().Before(progress.Next) {
 		return err
-	}
-	if time.Now().Before(progress.Next) {
-		return nil
 	}
 	if progress.Cursor.Done {
 		progress.Cursor = inventory.Cursor{}
@@ -145,7 +160,7 @@ func (m *Manager) repairDispatchIndex(ctx context.Context, worker int) error {
 	if err := m.leases.Validate(ctx, holder); err != nil {
 		return err
 	}
-	err = inventory.Update(ctx, m.store, key, func(current *dispatchRepair) error {
+	err = inventory.Update(ctx, m.store, dispatchRepairKey, func(current *dispatchRepair) error {
 		if current.Fence > holder.FencingToken {
 			return storage.ErrConditionFailed
 		}
@@ -154,6 +169,14 @@ func (m *Manager) repairDispatchIndex(ctx context.Context, worker int) error {
 	})
 	m.runtimeDispatchCoverage(progress.Cursor.Done, progress.Cursor.Entities)
 	return err
+}
+
+func (m *Manager) readDispatchRepair(ctx context.Context) (dispatchRepair, error) {
+	progress, _, err := inventory.Read[dispatchRepair](ctx, m.store, dispatchRepairKey)
+	if errors.Is(err, storage.ErrNotFound) || errors.Is(err, storage.ErrCorruptObject) {
+		return dispatchRepair{}, nil
+	}
+	return progress, err
 }
 
 func (m *Manager) repairDispatchTask(ctx context.Context, task *Task) error {

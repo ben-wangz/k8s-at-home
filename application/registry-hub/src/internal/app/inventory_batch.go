@@ -128,6 +128,9 @@ func (s *Service) maintainInventory(ctx context.Context, state *inventoryCheckpo
 			break
 		}
 	}
+	if err == nil && complete[0] && complete[1] && complete[2] {
+		state.NextMaintenanceAt = time.Now().Add(2 * time.Minute)
+	}
 	if err != nil && !errors.Is(err, storage.ErrConditionFailed) {
 		if s.metrics != nil {
 			s.metrics.recordEvent("inventory_maintenance_failed")

@@ -34,7 +34,7 @@ func (s *Service) sourceSweepBatch(ctx context.Context, kind, prefix string, p *
 	limit := 1
 	if kind == "quota_waiters" {
 		limit = 16
-	} else if sourceSweepUsesDurableRetry(kind) {
+	} else if sourceSweepUsesDurableRetry(kind) || kind == "history_scans" || kind == "history_maintenance" {
 		limit = 8
 	}
 	for unit := 0; unit < limit && sourceBudgetAvailable(ctx); unit++ {
@@ -65,13 +65,18 @@ func (s *Service) completeSourceRound(kind string, p *sourceSweepCheckpoint) {
 		p.EventPartitionDate, p.EventRoundEndDate = "", ""
 	}
 	retry := p.RoundFailed || len(p.Backoff) > 0
+	empty := p.Cursor.Entities == 0
 	p.RoundFailed, p.Cursor = false, inventory.Cursor{}
 	if retry {
 		p.IdleRounds = 0
 	} else {
 		p.IdleRounds++
 	}
-	p.NextRound = time.Now().Add(s.sourceSweepDelay(kind, p.IdleRounds, retry))
+	delay := s.sourceSweepDelay(kind, p.IdleRounds, retry)
+	if !retry && empty {
+		delay = max(delay, 30*time.Second)
+	}
+	p.NextRound = time.Now().Add(delay)
 }
 
 func markSourceRetryRoundSuccess(p *sourceSweepCheckpoint) {
