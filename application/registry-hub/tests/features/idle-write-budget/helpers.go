@@ -98,9 +98,9 @@ func adminRead(ctx context.Context, client *http.Client, auth *testkit.BasicCred
 	if err != nil {
 		return nil, err
 	}
-	defer response.Body.Close()
-	if err := testkit.ExpectStatus(response, http.StatusOK); err != nil {
-		return nil, err
+	if response.StatusCode != http.StatusOK {
+		response.Body.Close()
+		return nil, fmt.Errorf("unexpected HTTP status %s", response.Status)
 	}
 	return testkit.ReadBody(response, 8<<20)
 }

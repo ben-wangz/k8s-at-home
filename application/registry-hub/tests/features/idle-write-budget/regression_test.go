@@ -3,9 +3,44 @@ package idlewritebudget
 import (
 	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 )
+
+func TestAdminRead(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+		want   string
+		err    string
+	}{
+		{"success", http.StatusOK, `{"ready":true}`, `{"ready":true}`, ""},
+		{"forbidden", http.StatusForbidden, `{"error":"forbidden"}`, "", "unexpected HTTP status 403 Forbidden"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tc.status)
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			defer server.Close()
+
+			body, err := adminRead(t.Context(), server.Client(), nil, server.URL)
+			if tc.err != "" {
+				if err == nil || err.Error() != tc.err || body != nil {
+					t.Fatalf("adminRead() = %q, %v; want nil, %q", body, err, tc.err)
+				}
+				return
+			}
+			if err != nil || string(body) != tc.want {
+				t.Fatalf("adminRead() = %q, %v; want %q, nil", body, err, tc.want)
+			}
+		})
+	}
+}
 
 func TestIdleWindowBudgetAndRetryBand(t *testing.T) {
 	valid := window{Seconds: 600, StatementsPerSecond: 5, RowsPerSecond: 5, MergedCheckpoints: 20}
