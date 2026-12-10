@@ -89,7 +89,7 @@ func execute(ctx context.Context, selected []string, report *testkit.RunRecord) 
 	if err := inCluster(); err != nil {
 		return err
 	}
-	if report.ScenarioID == smokeScenario {
+	if report.ScenarioID == handoff.SmokeScenario {
 		return smoke(ctx, report)
 	}
 	registered, err := cases.Registry()

@@ -15,8 +15,6 @@ import (
 	"github.com/ben-wangz/registry-hub-tests/internal/testpod"
 )
 
-const smokeScenario = "runner-smoke"
-
 func smoke(ctx context.Context, report *testkit.RunRecord) error {
 	ctx, cancel := context.WithTimeout(ctx, 105*time.Second)
 	defer cancel()

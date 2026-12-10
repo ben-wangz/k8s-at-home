@@ -10,6 +10,7 @@ import (
 )
 
 const (
+	SmokeScenario      = "runner-smoke"
 	Namespace          = "develop"
 	Context            = "case-runner"
 	Container          = "case-runner"
