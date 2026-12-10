@@ -3,7 +3,7 @@
   "description": "Verify resumable upstream Blob downloads.",
   "dependsOn": ["upstream-mirror"],
   "requires": ["container-client"],
-  "timeoutSeconds": 1800,
+  "timeoutSeconds": 2700,
   "preconditions": ["The upstream fixture and direct Registry Service endpoint are ready."],
   "assertions": ["Blob bytes are digest-verified and persisted progress is reused after interrupted transfers and Backend restarts."],
   "checks": [

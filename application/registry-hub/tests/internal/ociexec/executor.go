@@ -66,7 +66,8 @@ func (e Executor) ensure(ctx context.Context) error {
 			return fmt.Errorf("OCI helper %s does not use the expected pinned images", e.name())
 		}
 	}
-	result, err := e.Cluster.Call(ctx, nil, "wait", "--for=condition=Ready", "pod/"+e.name(), "--timeout=75s")
+	// Cold pulls can take several minutes because the image cache is per node.
+	result, err := e.Cluster.Call(ctx, nil, "wait", "--for=condition=Ready", "pod/"+e.name(), "--timeout=15m")
 	return testpod.Error("wait for OCI helper Pod", result, err)
 }
 
@@ -108,7 +109,7 @@ func (e Executor) withWorkspace(ctx context.Context, run func(work, evidence str
 			runErr = errors.Join(runErr, failureErr, e.Cluster.Capture(ctx, e.name(), evidence, e.redact))
 		}
 	}()
-	start, cancel := context.WithTimeout(ctx, 90*time.Second)
+	start, cancel := context.WithTimeout(ctx, 16*time.Minute)
 	err = e.ensure(start)
 	cancel()
 	if err != nil {

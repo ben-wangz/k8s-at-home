@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ben-wangz/registry-hub-tests/internal/testkit"
 	"github.com/ben-wangz/registry-hub-tests/internal/testpod"
@@ -21,7 +22,7 @@ func TestExecutorCopiesAndPreservesFailureEvidence(t *testing.T) {
 	failure := errors.New("exit status 1")
 	var pod []byte
 	var secrets, workspaces, checks, removals int
-	command := func(_ context.Context, input []byte, args ...string) (testkit.CommandResult, error) {
+	command := func(ctx context.Context, input []byte, args ...string) (testkit.CommandResult, error) {
 		t.Helper()
 		if strings.Join(args[:4], " ") != "--context fake -n develop" {
 			t.Fatalf("unexpected scope: %v", args)
@@ -52,6 +53,10 @@ func TestExecutorCopiesAndPreservesFailureEvidence(t *testing.T) {
 				pod = input
 			}
 		case strings.HasPrefix(joined, "wait --for=condition=Ready"):
+			deadline, ok := ctx.Deadline()
+			if !strings.HasSuffix(joined, " --timeout=15m") || !ok || time.Until(deadline) <= 15*time.Minute {
+				t.Fatalf("expected a full 15m readiness wait, got %q with deadline %v", joined, deadline)
+			}
 		case strings.Contains(joined, "mktemp -d"):
 			workspaces++
 			return testkit.CommandResult{Stdout: []byte("/work/copy.aBc123\n")}, nil

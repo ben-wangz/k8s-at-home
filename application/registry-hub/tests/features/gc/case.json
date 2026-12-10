@@ -5,7 +5,7 @@
     "installation"
   ],
   "requires": ["upstream-fixture-image", "container-client"],
-  "timeoutSeconds": 1500,
+  "timeoutSeconds": 2400,
   "preconditions": [
     "The feature configuration is deployed and all declared dependencies have passed."
   ],
