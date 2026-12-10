@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/ben-wangz/registry-hub-tests/internal/environment"
 	"github.com/ben-wangz/registry-hub-tests/internal/handoff"
 	"github.com/ben-wangz/registry-hub-tests/internal/runner"
 	"github.com/ben-wangz/registry-hub-tests/internal/testkit"
@@ -80,6 +81,7 @@ func runRound(ctx context.Context, opt options) (code int, err error) {
 
 func runScenario(ctx context.Context, runtime *runner.Runtime, opt options, id, scenario string) (handoff.Result, error) {
 	budget := 105
+	var release string
 	if scenario != handoff.SmokeScenario {
 		if runtime == nil {
 			return handoff.Result{}, fmt.Errorf("missing scenario registry")
@@ -93,13 +95,17 @@ func runScenario(ctx context.Context, runtime *runner.Runtime, opt options, id, 
 		if requiresState && handoff.ImageDigest(opt.stateImage) == "" {
 			return handoff.Result{}, fmt.Errorf("environment: scenario %s requires --state-fixture-image pinned by SHA-256", scenario)
 		}
+		release, err = environment.ReleaseName(scenario, id)
+		if err != nil {
+			return handoff.Result{}, err
+		}
 		if !opt.prepared {
 			if err := prepare(ctx, runtime, opt, id, scenario); err != nil {
 				return handoff.Result{}, err
 			}
 		}
 	}
-	pod, err := create(ctx, podObject(opt, id, scenario, opt.revision, opt.upstreamImage, budget))
+	pod, err := create(ctx, podObject(opt, id, scenario, release, opt.revision, opt.upstreamImage, budget))
 	if err != nil {
 		return handoff.Result{}, err
 	}

@@ -41,7 +41,7 @@ func namespaceObject(kind, name string, labels map[string]string) fields {
 
 const fixtureMount = "/run/fixture"
 
-func podObject(opt options, id, scenario, revision, upstreamImage string, budget int) fields {
+func podObject(opt options, id, scenario, release, revision, upstreamImage string, budget int) fields {
 	digest := handoff.ImageDigest(opt.image)
 	pod := namespaceObject("Pod", podName(id), map[string]string{handoff.RunLabel: id, handoff.RoleLabel: handoff.Container, handoff.RoundLabel: opt.id})
 	meta := testkit.Map(pod["metadata"])
@@ -54,7 +54,7 @@ func podObject(opt options, id, scenario, revision, upstreamImage string, budget
 	}
 	container := fields{"name": handoff.Container, "image": opt.image, "env": env, "args": []string(opt.selected),
 		"terminationMessagePolicy": "FallbackToLogsOnError", "resources": fields{
-			"requests": fields{"cpu": "500m", "memory": "512Mi"}, "limits": fields{"cpu": "1", "memory": "1Gi"}},
+			"requests": fields{"cpu": "100m", "memory": "128Mi"}, "limits": fields{"cpu": "1", "memory": "1Gi"}},
 		"securityContext": fields{"allowPrivilegeEscalation": false, "readOnlyRootFilesystem": true, "capabilities": fields{"drop": []string{"ALL"}}},
 		"volumeMounts":    []fields{{"name": "work", "mountPath": "/tmp"}},
 	}
@@ -68,6 +68,20 @@ func podObject(opt options, id, scenario, revision, upstreamImage string, budget
 			{"key": "scenario-values.yaml", "path": "scenario-values.yaml"}, {"key": "environment-values.yaml", "path": "environment-values.yaml"},
 		}}})
 		container["volumeMounts"] = append(container["volumeMounts"].([]fields), fields{"name": "values", "mountPath": fixtureMount, "readOnly": true})
+		if release != "" {
+			spec["affinity"] = fields{"podAntiAffinity": fields{
+				"preferredDuringSchedulingIgnoredDuringExecution": []fields{{
+					"weight": 100,
+					"podAffinityTerm": fields{
+						"topologyKey": "kubernetes.io/hostname",
+						"labelSelector": fields{"matchLabels": map[string]string{
+							"app.kubernetes.io/instance":  release,
+							"app.kubernetes.io/component": "registry",
+						}},
+					},
+				}},
+			}}
+		}
 	}
 	pod["spec"] = spec
 	return pod
