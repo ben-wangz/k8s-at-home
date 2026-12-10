@@ -18,8 +18,6 @@ import (
 //go:embed case.json
 var metadata embed.FS
 
-const orasCommand = "oras.land/oras/cmd/oras@v1.2.3"
-
 func New() (testkit.Case, error) {
 	definition, raw, err := testkit.LoadDefinition(metadata, "client-interop")
 	if err != nil {

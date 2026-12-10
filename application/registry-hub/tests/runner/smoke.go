@@ -46,6 +46,17 @@ func smokeCallback(ctx context.Context, id string) error {
 		return fmt.Errorf("environment: unexpected Helm version %q", actual)
 	}
 	fmt.Println("Helm v3.17.3")
+	version, err = testkit.Command(ctx, "oras", "version")
+	if err != nil {
+		return fmt.Errorf("environment: verify ORAS version: %w", err)
+	}
+	line, _, _ := strings.Cut(string(version.Stdout), "\n")
+	actual, _ := strings.CutPrefix(line, "Version:")
+	base, _, _ := strings.Cut(strings.TrimSpace(actual), "+")
+	if base != "1.2.3" {
+		return fmt.Errorf("environment: unexpected ORAS version line %q", line)
+	}
+	fmt.Println("ORAS v" + strings.TrimSpace(actual))
 	ip, err := testpod.CallbackIP()
 	if err != nil {
 		return err

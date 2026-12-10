@@ -55,7 +55,7 @@ func (environment Environment) CurrentContext(ctx context.Context) (string, erro
 }
 
 func (environment Environment) Check(ctx context.Context, capabilities []testkit.Capability) (PreflightResult, error) {
-	required := []string{"go", "helm", "kubectl"}
+	required := []string{"helm", "kubectl"}
 	for _, name := range required {
 		if _, err := exec.LookPath(name); err != nil {
 			return PreflightResult{}, fmt.Errorf("required command %q was not found", name)

@@ -168,8 +168,9 @@ func requireManifestNotFound(ctx context.Context, registry *support.RegistryClie
 }
 
 func oras(ctx context.Context, directory string, arguments ...string) (testkit.CommandResult, error) {
-	command := append([]string{"run", orasCommand}, arguments...)
-	return testkit.CommandDir(ctx, directory, "go", command...)
+	// Keep this anonymous registry test independent of the runner's home directory.
+	arguments = append(arguments, "--registry-config", filepath.Join(directory, "registry-config.json"))
+	return testkit.CommandDir(ctx, directory, "oras", arguments...)
 }
 
 func imageRootfsArchive(runID string) ([]byte, error) {

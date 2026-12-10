@@ -31,4 +31,4 @@ kubectl -n develop get pod -l rh-test-run=smoke-ok
 
 The JSON termination message carries run and image identity, exit code, case totals, and the evidence selector. The runner writes its full `run.json` to stdout. Collect detailed evidence from Kubernetes while the objects exist. Successful rounds clean up after collection of the termination messages. `runner-smoke --retain-success` keeps a successful smoke Pod for manual contract verification. Failed and blocked rounds retain evidence until the next dispatch step-0 or explicit `cleanup --run`. Cleanup logs the deleted objects. Keep active rounds out of cleanup. Allow enough time to inspect evidence before starting the next round.
 
-Use `--inject-failure` with `runner-smoke` to verify failure retention. The smoke case starts a test Pod and contacts the in-process mock without a Registry Hub deployment.
+Use `--inject-failure` with `runner-smoke` to verify failure retention. The smoke case verifies the pinned Helm and ORAS versions, then starts a test Pod that contacts the in-process mock without a Registry Hub deployment.

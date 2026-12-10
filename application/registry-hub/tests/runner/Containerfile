@@ -7,6 +7,12 @@ FROM ${KUBECTL_IMAGE} AS kubectl
 FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS build
 ARG TARGETOS TARGETARCH
 ARG GOPROXY=https://proxy.golang.org,direct
+RUN set -eu; export GOPROXY; \
+    module=oras.land/oras@v1.2.3; \
+    go mod download "$module"; \
+    cd "$(go env GOMODCACHE)/$module"; \
+    CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" \
+      go build -mod=readonly -trimpath -o /out/oras ./cmd/oras
 WORKDIR /src
 COPY application/registry-hub/tests/go.* ./
 RUN GOPROXY="$GOPROXY" go mod download && go mod verify
@@ -30,7 +36,7 @@ LABEL org.opencontainers.image.revision=$REPO_COMMIT
 COPY --from=tools /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 COPY --from=tools /tmp/helm /usr/local/bin/helm
 COPY --from=kubectl /bin/kubectl /usr/local/bin/kubectl
-COPY --from=build /out/case-runner /usr/local/bin/
+COPY --from=build /out/case-runner /out/oras /usr/local/bin/
 COPY application/registry-hub/chart /suite/application/registry-hub/chart
 COPY application/registry-hub/tests/features /suite/application/registry-hub/tests/features
 COPY application/registry-hub/tests/go.mod /suite/application/registry-hub/tests/go.mod
