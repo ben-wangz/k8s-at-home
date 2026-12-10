@@ -6,6 +6,12 @@ metadata:
     {{- include "registry-hub.registrySelector" . | nindent 4 }}
 spec:
   replicas: 1
+  {{- if and (eq .Values.registry.storage.type "filesystem") .Values.registry.storage.filesystem.enabled }}
+  strategy:
+    type: Recreate
+    # Clear the API-defaulted rolling strategy when upgrading older releases.
+    rollingUpdate: null
+  {{- end }}
   revisionHistoryLimit: 5
   selector:
     matchLabels:
