@@ -2,6 +2,7 @@ package environment
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -88,9 +89,7 @@ func deleteGeneratedObject(ctx context.Context, runID, fullname string, identity
 		if err := validateGCJobOwnership(object, fullname); err != nil {
 			return fmt.Errorf("generated job %s ownership changed; refusing deletion: %w", identity.Name, err)
 		}
-		_, err = testkit.Command(ctx, "kubectl", "-n", Namespace, "delete", "job", identity.Name,
-			"--preconditions=uid="+identity.UID, "--cascade=foreground", "--wait=true", "--timeout=60s")
-		return err
+		return deleteGCJob(ctx, identity)
 	}
 	if testkit.String(labels["registry-hub.io/instance"]) != fullname {
 		return fmt.Errorf("generated object %s ownership changed; refusing deletion", identity.Name)
@@ -104,5 +103,35 @@ func deleteGeneratedObject(ctx context.Context, runID, fullname string, identity
 		return fmt.Errorf("generated object %s has unknown managed-by label", identity.Name)
 	}
 	_, err = testkit.Command(ctx, "kubectl", "-n", Namespace, "delete", identity.Kind, identity.Name, "--wait=true", "--timeout=60s")
+	return err
+}
+
+func gcJobDeleteRequest(identity testkit.ResourceIdentity) ([]string, []byte, error) {
+	path := "/apis/batch/v1/namespaces/" + Namespace + "/jobs/" + identity.Name
+	options := map[string]any{
+		"apiVersion":        "v1",
+		"kind":              "DeleteOptions",
+		"preconditions":     map[string]string{"uid": identity.UID},
+		"propagationPolicy": "Foreground",
+	}
+	body, err := json.Marshal(options)
+	return []string{"delete", "--raw", path, "-f", "-"}, body, err
+}
+
+func deleteGCJob(ctx context.Context, identity testkit.ResourceIdentity) error {
+	args, body, err := gcJobDeleteRequest(identity)
+	if err != nil {
+		return err
+	}
+	if _, err := testkit.CommandInput(ctx, body, "kubectl", args...); err != nil {
+		if testkit.IsNotFound(err) {
+			return nil
+		}
+		return fmt.Errorf("delete job/%s: %w", identity.Name, err)
+	}
+	_, err = testkit.Command(ctx, "kubectl", "-n", Namespace, "wait", "--for=delete", "job/"+identity.Name, "--timeout=60s")
+	if testkit.IsNotFound(err) {
+		return nil
+	}
 	return err
 }
