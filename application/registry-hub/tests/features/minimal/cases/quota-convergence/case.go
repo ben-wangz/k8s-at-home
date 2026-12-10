@@ -26,7 +26,7 @@ func Run(ctx context.Context, environment testkit.CaseContext) (runErr error) {
 	if err != nil {
 		return err
 	}
-	image, err := statefixture.Build(ctx, environment)
+	image, err := statefixture.Image(environment)
 	if err != nil {
 		return err
 	}

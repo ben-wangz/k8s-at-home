@@ -4,34 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/ben-wangz/registry-hub-tests/features/upstream-auth-transport"
 	"os"
 	"path/filepath"
-	"slices"
 	"time"
 
 	"github.com/ben-wangz/registry-hub-tests/internal/environment"
 	"github.com/ben-wangz/registry-hub-tests/internal/testkit"
 )
-
-func (runtime *Runtime) Check(ctx context.Context, scenario string) (environment.PreflightResult, error) {
-	plan, err := runtime.PlanScenario(scenario, nil)
-	if err != nil {
-		return environment.PreflightResult{}, err
-	}
-	return runtime.checkPlan(ctx, plan)
-}
-
-func (runtime *Runtime) checkPlan(ctx context.Context, plan Plan) (environment.PreflightResult, error) {
-	result, err := runtime.Environment.Check(ctx, plan.Requires)
-	if err != nil {
-		return result, err
-	}
-	if slices.Contains(plan.Requires, testkit.RequiresUpstreamFixture) {
-		result.UpstreamFixtureImage, err = upstreamauthtransport.ResolveProxyImage(ctx)
-	}
-	return result, err
-}
 
 func (runtime *Runtime) Inspect(ctx context.Context, id string) error {
 	if err := testkit.ValidateRunID(id); err != nil {

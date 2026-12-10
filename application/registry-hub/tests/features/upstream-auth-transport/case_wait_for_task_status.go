@@ -218,15 +218,10 @@ func validateManifestResponse(body []byte, headers http.Header) error {
 }
 
 func createProxyFixture(ctx context.Context, environment testkit.CaseContext, secretName string) error {
-	fixtureSources, err := FixtureSources()
-	if err != nil {
-		return err
+	if environment.UpstreamFixtureImage == "" {
+		return fmt.Errorf("environment: prebuilt upstream fixture is required")
 	}
-	image, err := buildProxyImage(ctx, environment, fixtureSources)
-	if err != nil {
-		return err
-	}
-	return CreateProxyFixture(ctx, environment, secretName, image, nil)
+	return CreateProxyFixture(ctx, environment, secretName, environment.UpstreamFixtureImage, nil)
 }
 
 func FixtureSources() (map[string]string, error) {

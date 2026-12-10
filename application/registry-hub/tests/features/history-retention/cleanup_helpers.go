@@ -81,7 +81,7 @@ func createPreview(ctx context.Context, environment testkit.CaseContext, credent
 }
 
 func exerciseRangeCleanup(ctx context.Context, environment testkit.CaseContext, operator, observer testkit.BasicCredential) (string, map[string]any, string, error) {
-	image, err := statefixture.Build(ctx, environment)
+	image, err := statefixture.Image(environment)
 	if err != nil {
 		return "", nil, "", err
 	}

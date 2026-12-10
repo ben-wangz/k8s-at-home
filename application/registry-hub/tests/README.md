@@ -1,0 +1,34 @@
+# Registry Hub acceptance
+
+Run acceptance cases exclusively in `develop`. Dispatch prepares Helm releases, submits Pods, and reads their termination messages. The runner Pod executes the cases and hosts any in-process mock API. Run pure Go unit tests locally with `go test ./...`.
+
+## Images and permissions
+
+From this directory, submit `./runner/build.sh HEAD` to build the runner from the selected commit. The Job publishes `registry-hub/case-runner:dev-<commit-prefix>` in the internal registry. Prestage the pinned Chart dependencies in `../chart/charts/` before submitting. The Job reports the published digest in `containerimage.digest` in its termination message. Confirm the manifest's `org.opencontainers.image.revision` annotation and use the published reference with `@sha256:`. Apply `runner/rbac.yaml` in `develop` once for the runner identity.
+
+## Dispatch
+
+```sh
+go build -o /tmp/rh-dispatch ./dispatch
+/tmp/rh-dispatch run --id smoke-ok --scenario runner-smoke --runner-image "$RUNNER" --retain-success
+/tmp/rh-dispatch run --id min-gc --scenario feature-minimal --scenario feature-gc \
+  --runner-image "$RUNNER" --image "$BACKEND"
+```
+
+`RUNNER` and `BACKEND` are digest-pinned image references. The runner revision defaults to the checkout commit. Use `--case` repeatedly to select cases within a single scenario. The dispatcher includes their dependencies. Upstream scenarios resolve the published source-matched fixture image. For a fixture with an explicitly approved digest, use `--upstream-fixture-image`. Quota convergence and history retention require a prebuilt `--state-fixture-image` from `internal/statefixture/Containerfile`.
+
+Use `env-prep --id <run-id> --scenario <scenario> --image "$BACKEND"` to prepare the Helm release separately, then invoke `run --prepared --id <run-id>` with the same scenario and runner image. Use the compiled binary to observe all three exit codes. A round exits `0` if every selected scenario passes, `1` on an assertion failure, and `2` when environment blockers prevent a complete result. Independent scenarios continue after an environment block.
+
+## Evidence and cleanup
+
+```sh
+kubectl -n develop get pod rh-case-runner-smoke-ok \
+  -o jsonpath='{.status.containerStatuses[0].state.terminated.message}'
+kubectl -n develop logs rh-case-runner-smoke-ok
+kubectl -n develop get pod -l rh-test-run=smoke-ok
+/tmp/rh-dispatch cleanup --run smoke-ok
+```
+
+The JSON termination message carries run and image identity, exit code, case totals, and the evidence selector. The runner writes its full `run.json` to stdout. Collect detailed evidence from Kubernetes while the objects exist. Successful rounds clean up after collection of the termination messages. `runner-smoke --retain-success` keeps a successful smoke Pod for manual contract verification. Failed and blocked rounds retain evidence until the next dispatch step-0 or explicit `cleanup --run`. Cleanup logs the deleted objects. Keep active rounds out of cleanup. Allow enough time to inspect evidence before starting the next round.
+
+Use `--inject-failure` with `runner-smoke` to verify failure retention. The smoke case starts a test Pod and contacts the in-process mock without a Registry Hub deployment.

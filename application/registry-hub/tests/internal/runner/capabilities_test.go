@@ -2,7 +2,6 @@ package runner
 
 import (
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/ben-wangz/registry-hub-tests/features/minimal/cases"
@@ -43,15 +42,5 @@ func TestScenarioRequirementsFollowCaseMetadata(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-func TestNewRunRequiresImageBeforePreflight(t *testing.T) {
-	for _, createOnly := range []bool{false, true} {
-		runtime := Runtime{Scenarios: scenarioRegistry()}
-		err := runtime.Run(t.Context(), RunOptions{CreateOnly: createOnly})
-		if err == nil || !strings.Contains(err.Error(), "--image is required") {
-			t.Fatalf("missing --image returned %v", err)
-		}
 	}
 }

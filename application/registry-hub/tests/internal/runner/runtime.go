@@ -16,15 +16,6 @@ type Runtime struct {
 	Scenarios   map[string]ScenarioDefinition
 }
 
-type RunOptions struct {
-	ID         string
-	Scenario   string
-	Selected   []string
-	Reuse      bool
-	Image      string
-	CreateOnly bool
-}
-
 func New(root string, registered []testkit.Case) (*Runtime, error) {
 	env, err := environment.New(root)
 	if err != nil {

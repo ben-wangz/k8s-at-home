@@ -39,7 +39,7 @@ spec:
                 --opt filename=Containerfile --opt build-arg:REPO_COMMIT="$REPO_COMMIT" \
                 --output "type=image,name=$OUTPUT_IMAGE,push=true,oci-mediatypes=true,annotation.org.opencontainers.image.revision=$REPO_COMMIT" \
                 --metadata-file /tmp/image.json
-              cp /tmp/image.json /dev/termination-log
+              tee /dev/termination-log < /tmp/image.json
           volumeMounts:
             - name: source
               mountPath: /input
