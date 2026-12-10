@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"time"
 
+	upstreamauthtransport "github.com/ben-wangz/registry-hub-tests/features/upstream-auth-transport"
 	"github.com/ben-wangz/registry-hub-tests/internal/environment"
 	"github.com/ben-wangz/registry-hub-tests/internal/handoff"
 	"github.com/ben-wangz/registry-hub-tests/internal/testkit"
@@ -45,16 +46,26 @@ func (runtime *Runtime) ExecutePrepared(ctx context.Context, report *testkit.Run
 		return err
 	}
 	report.ImageDigest = image.Digest
-	report.UpstreamFixtureImage = fixtureImage
 	for _, capability := range plan.Requires {
-		if capability == testkit.RequiresContainerClient || capability == testkit.RequiresPodCallback || capability == testkit.RequiresUpstreamFixture {
-			continue
+		switch capability {
+		case testkit.RequiresContainerClient, testkit.RequiresPodCallback:
+		case testkit.RequiresUpstreamFixture:
+			if fixtureImage == "" {
+				fixtureImage, err = upstreamauthtransport.ResolveProxyImage(ctx)
+				if err != nil {
+					return fmt.Errorf("environment: resolve source-matched upstream fixture: %w", err)
+				}
+			}
+			if handoff.ImageDigest(fixtureImage) == "" {
+				return fmt.Errorf("environment: upstream fixture image is not pinned by SHA-256")
+			}
+		case testkit.RequiresStateFixtureImage:
+			if handoff.ImageDigest(stateFixtureImage) == "" {
+				return fmt.Errorf("environment: provide --state-fixture-image pinned by SHA-256")
+			}
 		}
-		if capability == testkit.RequiresLegacyFixtureBuild && handoff.ImageDigest(fixtureImage) != "" {
-			continue
-		}
-		return fmt.Errorf("environment: required fixture image for %s is missing", capability)
 	}
+	report.UpstreamFixtureImage = fixtureImage
 	shared := testkit.CaseContext{
 		RunID: report.ID, ScenarioID: scenario.ID, Namespace: environment.Namespace, Release: report.Release,
 		Fullname: report.Fullname, KubeContext: handoff.Context, StateDir: stateDir, ChartDir: runtime.Environment.ChartDir,

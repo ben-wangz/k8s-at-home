@@ -7,12 +7,11 @@ import (
 	"path/filepath"
 	"slices"
 
-	"github.com/ben-wangz/registry-hub-tests/features/upstream-auth-transport"
 	"github.com/ben-wangz/registry-hub-tests/internal/environment"
 	"github.com/ben-wangz/registry-hub-tests/internal/testkit"
 )
 
-func (runtime *Runtime) DispatchPlan(id string, selected []string) (int, bool, error) {
+func (runtime *Runtime) DispatchPlan(id string, selected []string) (budget int, needsStateFixture bool, err error) {
 	plan, err := runtime.PlanScenario(id, selected)
 	if err != nil {
 		return 0, false, err
@@ -21,11 +20,7 @@ func (runtime *Runtime) DispatchPlan(id string, selected []string) (int, bool, e
 	if err != nil {
 		return 0, false, err
 	}
-	return Budget(plan, index), slices.Contains(plan.Requires, testkit.RequiresUpstreamFixture) || slices.Contains(plan.Requires, testkit.RequiresLegacyFixtureBuild), nil
-}
-
-func ResolveUpstreamFixture(ctx context.Context) (string, error) {
-	return upstreamauthtransport.ResolveProxyImage(ctx)
+	return Budget(plan, index), slices.Contains(plan.Requires, testkit.RequiresStateFixtureImage), nil
 }
 
 func (runtime *Runtime) PrepareValues(ctx context.Context, scenarioID, id, directory, reference string) (map[string]string, error) {

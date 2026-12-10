@@ -82,6 +82,9 @@ func prepareOnly(ctx context.Context, opt options) (err error) {
 	if err := stepZero(ctx, opt.id); err != nil {
 		return err
 	}
+	if err := registerRun(ctx, opt.id, opt.id); err != nil {
+		return err
+	}
 	if err := prepare(ctx, runtime, opt, opt.id, opt.scenarios[0]); err != nil {
 		return err
 	}

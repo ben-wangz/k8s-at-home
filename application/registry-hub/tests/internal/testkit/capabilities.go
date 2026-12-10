@@ -5,17 +5,17 @@ import "fmt"
 type Capability string
 
 const (
-	RequiresContainerClient    Capability = "container-client"
-	RequiresPodCallback        Capability = "pod-callback"
-	RequiresUpstreamFixture    Capability = "upstream-fixture-image"
-	RequiresLegacyFixtureBuild Capability = "legacy-fixture-build"
+	RequiresContainerClient   Capability = "container-client"
+	RequiresPodCallback       Capability = "pod-callback"
+	RequiresUpstreamFixture   Capability = "upstream-fixture-image"
+	RequiresStateFixtureImage Capability = "state-fixture-image"
 )
 
 func ValidateCapabilities(capabilities []Capability) error {
 	seen := make(map[Capability]bool, len(capabilities))
 	for _, capability := range capabilities {
 		switch capability {
-		case RequiresContainerClient, RequiresPodCallback, RequiresUpstreamFixture, RequiresLegacyFixtureBuild:
+		case RequiresContainerClient, RequiresPodCallback, RequiresUpstreamFixture, RequiresStateFixtureImage:
 		default:
 			return fmt.Errorf("unknown required capability %q", capability)
 		}

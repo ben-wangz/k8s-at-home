@@ -53,6 +53,9 @@ func runRound(ctx context.Context, opt options) (code int, err error) {
 				return 2, err
 			}
 		}
+		if err := registerRun(ctx, opt.id, id); err != nil {
+			return 2, err
+		}
 		result, runErr := runScenario(ctx, runtime, opt, id, scenario)
 		if runErr != nil {
 			fmt.Printf("BLOCKED-ENVIRONMENT %s (run %s): %v\n", scenario, id, runErr)
@@ -77,22 +80,18 @@ func runRound(ctx context.Context, opt options) (code int, err error) {
 
 func runScenario(ctx context.Context, runtime *runner.Runtime, opt options, id, scenario string) (handoff.Result, error) {
 	budget := 105
-	upstream := opt.upstreamImage
 	if scenario != handoff.SmokeScenario {
 		if runtime == nil {
 			return handoff.Result{}, fmt.Errorf("missing scenario registry")
 		}
-		var requiresUpstream bool
+		var requiresState bool
 		var err error
-		budget, requiresUpstream, err = runtime.DispatchPlan(scenario, opt.selected)
+		budget, requiresState, err = runtime.DispatchPlan(scenario, opt.selected)
 		if err != nil {
 			return handoff.Result{}, err
 		}
-		if requiresUpstream && upstream == "" {
-			upstream, err = runner.ResolveUpstreamFixture(ctx)
-			if err != nil {
-				return handoff.Result{}, err
-			}
+		if requiresState && handoff.ImageDigest(opt.stateImage) == "" {
+			return handoff.Result{}, fmt.Errorf("environment: scenario %s requires --state-fixture-image pinned by SHA-256", scenario)
 		}
 		if !opt.prepared {
 			if err := prepare(ctx, runtime, opt, id, scenario); err != nil {
@@ -100,7 +99,7 @@ func runScenario(ctx context.Context, runtime *runner.Runtime, opt options, id, 
 			}
 		}
 	}
-	pod, err := create(ctx, podObject(opt, id, scenario, opt.revision, upstream, budget))
+	pod, err := create(ctx, podObject(opt, id, scenario, opt.revision, opt.upstreamImage, budget))
 	if err != nil {
 		return handoff.Result{}, err
 	}

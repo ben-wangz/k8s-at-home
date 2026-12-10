@@ -19,8 +19,8 @@ func TestScenarioRequirementsFollowCaseMetadata(t *testing.T) {
 	}
 	runtime := Runtime{Cases: registered, Scenarios: scenarioRegistry()}
 	for _, tc := range []struct {
-		scenario, id                      string
-		client, callback, fixture, legacy bool
+		scenario, id                     string
+		client, callback, fixture, state bool
 	}{
 		{scenario: "feature-minimal", id: "upstream-resume", client: true, fixture: true},
 		{scenario: "feature-minimal", id: "podman-upstream-pull", client: true, fixture: true},
@@ -29,14 +29,16 @@ func TestScenarioRequirementsFollowCaseMetadata(t *testing.T) {
 		{scenario: "feature-state-postgres", id: "upstream-persistence-fixture", fixture: true},
 		{scenario: "feature-large-layer", id: "large-layer-performance", fixture: true},
 		{scenario: "feature-gc", id: "feature-gc", client: true, fixture: true},
-		{scenario: "feature-upstream-auth-transport", id: "feature-upstream-auth-transport", legacy: true},
+		{scenario: "feature-upstream-auth-transport", id: "feature-upstream-auth-transport", fixture: true},
+		{scenario: "feature-history-retention", id: "feature-history-retention", state: true},
+		{scenario: "feature-quota-convergence", id: "quota-convergence", fixture: true, state: true},
 	} {
 		t.Run(tc.id, func(t *testing.T) {
 			plan, err := runtime.PlanScenario(tc.scenario, []string{tc.id})
 			if err != nil {
 				t.Fatal(err)
 			}
-			for capability, want := range map[testkit.Capability]bool{testkit.RequiresContainerClient: tc.client, testkit.RequiresPodCallback: tc.callback, testkit.RequiresUpstreamFixture: tc.fixture, testkit.RequiresLegacyFixtureBuild: tc.legacy} {
+			for capability, want := range map[testkit.Capability]bool{testkit.RequiresContainerClient: tc.client, testkit.RequiresPodCallback: tc.callback, testkit.RequiresUpstreamFixture: tc.fixture, testkit.RequiresStateFixtureImage: tc.state} {
 				if got := slices.Contains(plan.Requires, capability); got != want {
 					t.Errorf("requires %s = %t, want %t (plan %v)", capability, got, want, plan.Order)
 				}

@@ -56,11 +56,6 @@ func (environment Environment) CurrentContext(ctx context.Context) (string, erro
 
 func (environment Environment) Check(ctx context.Context, capabilities []testkit.Capability) (PreflightResult, error) {
 	required := []string{"go", "helm", "kubectl"}
-	for _, capability := range capabilities {
-		if capability == testkit.RequiresLegacyFixtureBuild {
-			required = append(required, "podman")
-		}
-	}
 	for _, name := range required {
 		if _, err := exec.LookPath(name); err != nil {
 			return PreflightResult{}, fmt.Errorf("required command %q was not found", name)
@@ -115,7 +110,7 @@ func extraPermissions(capabilities []testkit.Capability) [][2]string {
 	}
 	var permissions [][2]string
 	if events {
-		permissions = append(permissions, [2]string{"list", "events"})
+		permissions = append(permissions, [2]string{"create", "events"}, [2]string{"list", "events"}, [2]string{"delete", "events"})
 	}
 	if exec {
 		permissions = append(permissions, [2]string{"create", "pods/exec"}, [2]string{"get", "pods/exec"})

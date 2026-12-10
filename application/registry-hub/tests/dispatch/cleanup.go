@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/ben-wangz/registry-hub-tests/internal/environment"
@@ -37,7 +38,7 @@ func cleanupRun(ctx context.Context, id string) error {
 	if !testkit.IsNotFound(err) {
 		return err
 	}
-	objects, err := listObjects(ctx, "pods,configmaps", handoff.RunLabel+"="+id)
+	objects, err := listScenarioObjects(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -56,7 +57,13 @@ func cleanupRun(ctx context.Context, id string) error {
 		if err := verifyRound(marker, round); err != nil {
 			return err
 		}
+		if testkit.ObjectString(marker, "data", "state") == "prepared" {
+			return cleanRound(ctx, round, marker)
+		}
 		return cleanScenario(ctx, id, round)
+	}
+	if len(objects) != 0 {
+		return fmt.Errorf("round ownership for run %s could not be verified", id)
 	}
 	return nil
 }
@@ -91,6 +98,11 @@ func cleanRound(ctx context.Context, id string, marker fields) error {
 		return err
 	}
 	seen := map[string]bool{}
+	for key := range testkit.Map(marker["data"]) {
+		if run, ok := strings.CutPrefix(key, roundRunPrefix); ok {
+			seen[run] = true
+		}
+	}
 	for _, object := range objects {
 		run := testkit.ObjectString(object, "metadata", "labels", handoff.RunLabel)
 		if run != "" {
@@ -127,7 +139,7 @@ func cleanScenario(ctx context.Context, id, round string) error {
 			return fmt.Errorf("unexpected ownership of %s", prepName(id))
 		}
 	}
-	objects, err := listObjects(ctx, "pods,secrets,configmaps", handoff.RunLabel+"="+id)
+	objects, err := listScenarioObjects(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -149,7 +161,7 @@ func cleanScenario(ctx context.Context, id, round string) error {
 			return err
 		}
 	}
-	remaining, err := listObjects(ctx, "pods,secrets,configmaps", handoff.RunLabel+"="+id)
+	remaining, err := listScenarioObjects(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -157,6 +169,33 @@ func cleanScenario(ctx context.Context, id, round string) error {
 		return fmt.Errorf("run %s still has %d labeled objects", id, len(remaining))
 	}
 	return nil
+}
+
+func listScenarioObjects(ctx context.Context, id string) ([]fields, error) {
+	const kinds = "pods,secrets,configmaps,services,networkpolicies"
+	objectsByIdentity := make(map[string]fields)
+	for _, label := range []string{handoff.RunLabel, "registry-hub.io/test-id"} {
+		objects, err := listObjects(ctx, kinds, label+"="+id)
+		if err != nil {
+			return nil, err
+		}
+		for _, object := range objects {
+			kind, name, _, _, err := deletionTarget(object)
+			if err != nil {
+				return nil, err
+			}
+			identity := kind + "/" + name
+			if previous, exists := objectsByIdentity[identity]; exists && testkit.ObjectString(previous, "metadata", "uid") != testkit.ObjectString(object, "metadata", "uid") {
+				return nil, fmt.Errorf("object %s changed during cleanup discovery", identity)
+			}
+			objectsByIdentity[identity] = object
+		}
+	}
+	result := make([]fields, 0, len(objectsByIdentity))
+	for _, object := range objectsByIdentity {
+		result = append(result, object)
+	}
+	return result, nil
 }
 
 func deletionOrder(object fields) int {
@@ -182,21 +221,37 @@ func listObjects(ctx context.Context, kind, selector string) ([]fields, error) {
 	return objects, nil
 }
 
-func deleteObject(ctx context.Context, object fields) error {
-	var kind string
+func deletionTarget(object fields) (kind, name, uid, path string, err error) {
+	resource := ""
 	switch object["kind"] {
 	case "Pod":
-		kind = "pod"
+		kind, resource = "pod", "pods"
 	case "ConfigMap":
-		kind = "configmap"
+		kind, resource = "configmap", "configmaps"
 	case "Secret":
-		kind = "secret"
+		kind, resource = "secret", "secrets"
+	case "Service":
+		kind, resource = "service", "services"
+	case "NetworkPolicy":
+		kind, resource = "networkpolicy", "networkpolicies"
 	default:
-		return fmt.Errorf("unexpected cleanup kind %q", object["kind"])
+		return "", "", "", "", fmt.Errorf("unexpected cleanup kind %q", object["kind"])
 	}
-	name, uid := testkit.ObjectString(object, "metadata", "name"), testkit.ObjectString(object, "metadata", "uid")
+	name, uid = testkit.ObjectString(object, "metadata", "name"), testkit.ObjectString(object, "metadata", "uid")
 	if name == "" || uid == "" || testkit.ObjectString(object, "metadata", "namespace") != handoff.Namespace {
-		return fmt.Errorf("object identity missing during cleanup")
+		return "", "", "", "", fmt.Errorf("object identity missing during cleanup")
+	}
+	path = "/api/v1/namespaces/" + handoff.Namespace + "/" + resource + "/" + name
+	if kind == "networkpolicy" {
+		path = "/apis/networking.k8s.io/v1/namespaces/" + handoff.Namespace + "/" + resource + "/" + name
+	}
+	return kind, name, uid, path, nil
+}
+
+func deleteObject(ctx context.Context, object fields) error {
+	kind, name, uid, path, err := deletionTarget(object)
+	if err != nil {
+		return err
 	}
 	options := fields{"apiVersion": "v1", "kind": "DeleteOptions", "preconditions": fields{"uid": uid}}
 	if kind == "pod" {
@@ -206,7 +261,6 @@ func deleteObject(ctx context.Context, object fields) error {
 	if err != nil {
 		return err
 	}
-	path := "/api/v1/namespaces/" + handoff.Namespace + "/" + kind + "s/" + name
 	result, err := testkit.CommandInput(ctx, body, "kubectl", "delete", "--raw", path, "-f", "-")
 	if err != nil && testkit.IsNotFound(fmt.Errorf("%s", result.Stderr)) {
 		return nil

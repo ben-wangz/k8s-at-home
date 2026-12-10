@@ -15,7 +15,7 @@ go build -o /tmp/rh-dispatch ./dispatch
   --runner-image "$RUNNER" --image "$BACKEND"
 ```
 
-`RUNNER` and `BACKEND` are digest-pinned image references. The runner revision defaults to the checkout commit. Use `--case` repeatedly to select cases within a single scenario. The dispatcher includes their dependencies. Upstream scenarios resolve the published source-matched fixture image. For a fixture with an explicitly approved digest, use `--upstream-fixture-image`. Quota convergence and history retention require a prebuilt `--state-fixture-image` from `internal/statefixture/Containerfile`.
+`RUNNER` and `BACKEND` are digest-pinned image references. The runner revision defaults to the checkout commit. Use `--case` repeatedly to select cases within a single scenario. The dispatcher includes their dependencies. The runner Pod resolves the published source-matched upstream fixture image; for a fixture with an explicitly approved digest, use `--upstream-fixture-image`. Quota convergence and history retention require a prebuilt `--state-fixture-image` from `internal/statefixture/Containerfile`.
 
 Use `env-prep --id <run-id> --scenario <scenario> --image "$BACKEND"` to prepare the Helm release separately, then invoke `run --prepared --id <run-id>` with the same scenario and runner image. Use the compiled binary to observe all three exit codes. A round exits `0` if every selected scenario passes, `1` on an assertion failure, and `2` when environment blockers prevent a complete result. Independent scenarios continue after an environment block.
 

@@ -29,4 +29,14 @@ if ! kubectl -n develop create -f "$staging/job.yaml"; then
     kubectl -n develop delete configmap "$name" --ignore-not-found
     exit 1
 fi
+uid=$(kubectl -n develop get job "$name" -o jsonpath='{.metadata.uid}') || {
+    kubectl -n develop delete job "$name" --ignore-not-found
+    kubectl -n develop delete configmap "$name" --ignore-not-found
+    exit 1
+}
+if [ -z "$uid" ] || ! kubectl -n develop patch configmap "$name" --type=merge -p "{\"metadata\":{\"ownerReferences\":[{\"apiVersion\":\"batch/v1\",\"kind\":\"Job\",\"name\":\"$name\",\"uid\":\"$uid\",\"blockOwnerDeletion\":false}]}}"; then
+    kubectl -n develop delete job "$name" --ignore-not-found
+    kubectl -n develop delete configmap "$name" --ignore-not-found
+    exit 1
+fi
 printf 'Job %s\nImage %s\n' "$name" "$image"
