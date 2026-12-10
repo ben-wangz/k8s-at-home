@@ -68,30 +68,51 @@ func (environment Environment) OwnedResources(ctx context.Context, id, release, 
 }
 
 func (environment Environment) Destroy(ctx context.Context, registration Registration, registrationUID string) ([]testkit.ResourceIdentity, error) {
-	pvcs, generated, err := environment.OwnedResources(ctx, registration.ID, registration.Release, registration.Fullname)
+	removed, err := environment.destroyRelease(ctx, registration.ID, registration.Release)
 	if err != nil {
 		return nil, err
 	}
-	if err := environment.Uninstall(ctx, registration.Release); err != nil {
+	if err := environment.DeleteRegistration(ctx, registration.ID, registrationUID); err != nil {
+		return nil, err
+	}
+	return removed, nil
+}
+
+func (environment Environment) DestroyPrepared(ctx context.Context, id, release string) error {
+	removed, err := environment.destroyRelease(ctx, id, release)
+	if err != nil {
+		return err
+	}
+	for _, resource := range removed {
+		fmt.Printf("Deleted %s/%s\n", resource.Kind, resource.Name)
+	}
+	fmt.Printf("Cleaned Helm release %s\n", release)
+	return nil
+}
+
+func (environment Environment) destroyRelease(ctx context.Context, id, release string) ([]testkit.ResourceIdentity, error) {
+	fullname := release + "-registry-hub"
+	pvcs, generated, err := environment.OwnedResources(ctx, id, release, fullname)
+	if err != nil {
+		return nil, err
+	}
+	if err := environment.Uninstall(ctx, release); err != nil {
 		return nil, err
 	}
 	for _, resource := range generated {
-		if err := deleteGeneratedObject(ctx, registration.ID, registration.Fullname, resource); err != nil {
+		if err := deleteGeneratedObject(ctx, id, fullname, resource); err != nil {
 			return nil, err
 		}
 	}
-	if err := environment.deleteGCJobsForInstance(ctx, registration.ID, registration.Fullname); err != nil {
+	if err := environment.deleteGCJobsForInstance(ctx, id, fullname); err != nil {
 		return nil, err
 	}
 	for _, resource := range pvcs {
-		if err := deleteOwnedPVC(ctx, registration.Release, resource); err != nil {
+		if err := deleteOwnedPVC(ctx, release, resource); err != nil {
 			return nil, err
 		}
 	}
-	if err := environment.ensureReleaseResourcesGone(ctx, registration.Release); err != nil {
-		return nil, err
-	}
-	if err := environment.DeleteRegistration(ctx, registration.ID, registrationUID); err != nil {
+	if err := environment.ensureReleaseResourcesGone(ctx, release); err != nil {
 		return nil, err
 	}
 	return append(pvcs, generated...), nil

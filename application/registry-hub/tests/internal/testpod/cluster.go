@@ -52,7 +52,7 @@ func (c Cluster) Call(ctx context.Context, input []byte, args ...string) (testki
 
 func (c Cluster) Metadata(name string) map[string]any {
 	return map[string]any{"name": name, "namespace": "develop", "labels": map[string]string{
-		"registry-hub.io/test-id": c.Env.RunID, "registry-hub.io/instance": c.Env.Fullname,
+		"rh-test-run": c.Env.RunID, "registry-hub.io/test-id": c.Env.RunID, "registry-hub.io/instance": c.Env.Fullname,
 		"registry-hub.io/managed-by": fixtureLabel, helperLabel: "true",
 	}}
 }

@@ -2,7 +2,6 @@ package initializerfaults
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net"
 	"strconv"
@@ -35,11 +34,7 @@ func runScenario(ctx context.Context, env testkit.CaseContext, ip net.IP, prefli
 	if err := cluster.Create(ctx, "Secret", secret, map[string]any{"immutable": true, "data": api.ServiceAccountFiles()}); err != nil {
 		return nil, err
 	}
-	defer func() {
-		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 18*time.Second)
-		defer cancel()
-		runErr = errors.Join(runErr, cluster.Delete(cleanup, "secret", secret))
-	}()
+
 	h := &harness{environment: env, identity: testIdentity(env), api: api, callbackIP: ip, secretName: secret, label: name}
 	return scenario(h)
 }

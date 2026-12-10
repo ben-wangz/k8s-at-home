@@ -12,7 +12,7 @@ import (
 	"github.com/ben-wangz/registry-hub-tests/internal/testkit"
 )
 
-func TestRunCapturesTerminatedPodAndDeletesOwnedHelper(t *testing.T) {
+func TestRunCapturesTerminatedPodAndRetainsOwnedHelper(t *testing.T) {
 	env := testkit.CaseContext{RunID: "test", Release: "rh-min-test", Fullname: "rh-min-test-registry-hub", Namespace: "develop", KubeContext: "fixture", OutputDir: t.TempDir()}
 	const name = "rh-min-test-external-init-fake"
 	cluster := Cluster{Env: env}
@@ -55,7 +55,7 @@ func TestRunCapturesTerminatedPodAndDeletesOwnedHelper(t *testing.T) {
 		return testkit.CommandResult{}, nil
 	}
 	exit, err := cluster.Run(t.Context(), name, BusyboxImage, map[string]any{})
-	if err != nil || exit.Code != 1 || !strings.Contains(exit.Logs, "controlled fault") || !deleted {
+	if err != nil || exit.Code != 1 || !strings.Contains(exit.Logs, "controlled fault") || deleted {
 		t.Fatalf("run exit=%+v err=%v deleted=%v", exit, err, deleted)
 	}
 	for _, file := range []string{"initialize.log", "events.log", "pod.log"} {

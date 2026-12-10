@@ -31,7 +31,11 @@ func runRound(ctx context.Context, opt options) (code int, err error) {
 	defer func() {
 		finalCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second)
 		defer cancel()
-		if finishErr := completeRound(finalCtx, opt.id, "finished"); finishErr != nil {
+		finishErr := completeRound(finalCtx, opt.id, "finished")
+		if finishErr == nil && code == 0 && !opt.retainSuccess {
+			finishErr = cleanupRun(context.WithoutCancel(ctx), opt.id)
+		}
+		if finishErr != nil {
 			err = errors.Join(err, finishErr)
 			if code == 0 {
 				code = 2

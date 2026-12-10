@@ -47,9 +47,7 @@ func (c Cluster) Run(ctx context.Context, name, image string, spec map[string]an
 		if runErr != nil || exit.Code != 0 {
 			runErr = errors.Join(runErr, c.Capture(ctx, name, dir, nil))
 		}
-		clean, cancel := context.WithTimeout(context.WithoutCancel(ctx), 18*time.Second)
-		defer cancel()
-		runErr = errors.Join(runErr, c.Delete(clean, "pod", name))
+
 	}()
 	if err := c.awaitExit(ctx, name, &exit); err != nil {
 		return exit, err

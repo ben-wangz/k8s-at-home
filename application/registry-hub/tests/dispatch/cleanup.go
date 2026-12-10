@@ -1,6 +1,222 @@
 package main
 
-import "context"
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"time"
 
-func stepZero(context.Context, string) error   { return nil }
-func cleanupRun(context.Context, string) error { return nil }
+	"github.com/ben-wangz/registry-hub-tests/internal/environment"
+	"github.com/ben-wangz/registry-hub-tests/internal/handoff"
+	"github.com/ben-wangz/registry-hub-tests/internal/testkit"
+)
+
+func stepZero(ctx context.Context, current string) error {
+	markers, err := listObjects(ctx, "configmaps", handoff.RoleLabel+"="+roundRole)
+	if err != nil {
+		return err
+	}
+	for _, marker := range markers {
+		id := testkit.ObjectString(marker, "metadata", "labels", handoff.RoundLabel)
+		if id == current || testkit.ObjectString(marker, "data", "state") != "finished" {
+			continue
+		}
+		if err := cleanRound(ctx, id, marker); err != nil {
+			return fmt.Errorf("step-0 round %s: %w", id, err)
+		}
+	}
+	return nil
+}
+
+func cleanupRun(ctx context.Context, id string) error {
+	marker, err := testkit.KubectlGet(ctx, handoff.Namespace, "configmap", roundName(id))
+	if err == nil {
+		return cleanRound(ctx, id, marker)
+	}
+	if !testkit.IsNotFound(err) {
+		return err
+	}
+	objects, err := listObjects(ctx, "pods,configmaps", handoff.RunLabel+"="+id)
+	if err != nil {
+		return err
+	}
+	for _, object := range objects {
+		round := testkit.ObjectString(object, "metadata", "labels", handoff.RoundLabel)
+		if round == "" {
+			continue
+		}
+		if err := testkit.ValidateRunID(round); err != nil {
+			return err
+		}
+		marker, err := testkit.KubectlGet(ctx, handoff.Namespace, "configmap", roundName(round))
+		if err != nil {
+			return err
+		}
+		if err := verifyRound(marker, round); err != nil {
+			return err
+		}
+		return cleanScenario(ctx, id, round)
+	}
+	return nil
+}
+
+func verifyRound(marker fields, id string) error {
+	if err := testkit.ValidateRunID(id); err != nil {
+		return err
+	}
+	state := testkit.ObjectString(marker, "data", "state")
+	if testkit.ObjectString(marker, "metadata", "labels", handoff.RoleLabel) != roundRole ||
+		testkit.ObjectString(marker, "metadata", "labels", handoff.RoundLabel) != id ||
+		testkit.ObjectString(marker, "metadata", "name") != roundName(id) || (state != "finished" && state != "prepared") {
+		return fmt.Errorf("round %s is active or its ownership could not be verified", id)
+	}
+	return nil
+}
+
+func cleanRound(ctx context.Context, id string, marker fields) error {
+	if err := verifyRound(marker, id); err != nil {
+		return err
+	}
+	// A replace guarded by resourceVersion prevents env-prep handoff from racing with deletion.
+	if testkit.ObjectString(marker, "data", "state") == "prepared" {
+		if err := transitionRound(ctx, id, "prepared", "finished"); err != nil {
+			return err
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Minute)
+	defer cancel()
+	objects, err := listObjects(ctx, "pods,configmaps", handoff.RoundLabel+"="+id)
+	if err != nil {
+		return err
+	}
+	seen := map[string]bool{}
+	for _, object := range objects {
+		run := testkit.ObjectString(object, "metadata", "labels", handoff.RunLabel)
+		if run != "" {
+			seen[run] = true
+		}
+	}
+	runs := make([]string, 0, len(seen))
+	for run := range seen {
+		runs = append(runs, run)
+	}
+	slices.Sort(runs)
+	for _, run := range runs {
+		if err := cleanScenario(ctx, run, id); err != nil {
+			return err
+		}
+	}
+	return deleteObject(ctx, marker)
+}
+
+func cleanScenario(ctx context.Context, id, round string) error {
+	if err := testkit.ValidateRunID(id); err != nil {
+		return err
+	}
+	// Only a matching dispatch-created marker authorizes uninstalling a release.
+	prep, err := testkit.KubectlGet(ctx, handoff.Namespace, "configmap", prepName(id))
+	if err != nil && !testkit.IsNotFound(err) {
+		return err
+	}
+	if err == nil {
+		release, err := environment.ReleaseName(testkit.ObjectString(prep, "data", "scenario"), id)
+		if err != nil || testkit.ObjectString(prep, "metadata", "labels", handoff.RoleLabel) != prepRole ||
+			testkit.ObjectString(prep, "metadata", "labels", handoff.RoundLabel) != round ||
+			testkit.ObjectString(prep, "metadata", "annotations", handoff.ReleaseAnnotation) != release {
+			return fmt.Errorf("unexpected ownership of %s", prepName(id))
+		}
+	}
+	objects, err := listObjects(ctx, "pods,secrets,configmaps", handoff.RunLabel+"="+id)
+	if err != nil {
+		return err
+	}
+	slices.SortFunc(objects, func(a, b fields) int { return deletionOrder(a) - deletionOrder(b) })
+	for _, object := range objects {
+		if deletionOrder(object) == 2 {
+			continue
+		}
+		if err := deleteObject(ctx, object); err != nil {
+			return err
+		}
+	}
+	if prep != nil {
+		release := testkit.ObjectString(prep, "metadata", "annotations", handoff.ReleaseAnnotation)
+		if err := (environment.Environment{}).DestroyPrepared(ctx, id, release); err != nil {
+			return err
+		}
+		if err := deleteObject(ctx, prep); err != nil {
+			return err
+		}
+	}
+	remaining, err := listObjects(ctx, "pods,secrets,configmaps", handoff.RunLabel+"="+id)
+	if err != nil {
+		return err
+	}
+	if len(remaining) != 0 {
+		return fmt.Errorf("run %s still has %d labeled objects", id, len(remaining))
+	}
+	return nil
+}
+
+func deletionOrder(object fields) int {
+	switch testkit.ObjectString(object, "metadata", "labels", handoff.RoleLabel) {
+	case handoff.Container:
+		return 0
+	case prepRole:
+		return 2
+	default:
+		return 1
+	}
+}
+
+func listObjects(ctx context.Context, kind, selector string) ([]fields, error) {
+	list, err := testkit.KubectlJSON(ctx, handoff.Namespace, "get", kind, "-l", selector)
+	if err != nil {
+		return nil, err
+	}
+	var objects []fields
+	for _, raw := range testkit.Slice(list["items"]) {
+		objects = append(objects, testkit.Map(raw))
+	}
+	return objects, nil
+}
+
+func deleteObject(ctx context.Context, object fields) error {
+	var kind string
+	switch object["kind"] {
+	case "Pod":
+		kind = "pod"
+	case "ConfigMap":
+		kind = "configmap"
+	case "Secret":
+		kind = "secret"
+	default:
+		return fmt.Errorf("unexpected cleanup kind %q", object["kind"])
+	}
+	name, uid := testkit.ObjectString(object, "metadata", "name"), testkit.ObjectString(object, "metadata", "uid")
+	if name == "" || uid == "" || testkit.ObjectString(object, "metadata", "namespace") != handoff.Namespace {
+		return fmt.Errorf("object identity missing during cleanup")
+	}
+	options := fields{"apiVersion": "v1", "kind": "DeleteOptions", "preconditions": fields{"uid": uid}}
+	if kind == "pod" {
+		options["gracePeriodSeconds"] = 5
+	}
+	body, err := json.Marshal(options)
+	if err != nil {
+		return err
+	}
+	path := "/api/v1/namespaces/" + handoff.Namespace + "/" + kind + "s/" + name
+	result, err := testkit.CommandInput(ctx, body, "kubectl", "delete", "--raw", path, "-f", "-")
+	if err != nil && testkit.IsNotFound(fmt.Errorf("%s", result.Stderr)) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("delete %s/%s: %w: %s", kind, name, err, result.Stderr)
+	}
+	if _, err := kubectl(ctx, "wait", "--for=delete", kind+"/"+name, "--timeout=60s"); err != nil && !testkit.IsNotFound(err) {
+		return err
+	}
+	fmt.Printf("Deleted %s/%s\n", kind, name)
+	return nil
+}
