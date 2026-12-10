@@ -25,9 +25,9 @@ func verifyDirectDistributionCleanupRecovery(ctx context.Context, environment te
 		return nil, err
 	}
 	readSince := time.Now().UTC()
-	podmanPull, err := podmanPullPinnedImage(ctx, environment, registry.Basic, repository, testkit.String(priorRoot["rootDigest"]))
+	skopeoPull, err := skopeoPullPinnedImage(ctx, environment, registry.Basic, repository, testkit.String(priorRoot["rootDigest"]))
 	if err != nil {
-		evidence := podmanPullFailureDiagnostics(ctx, environment, registry, repository, manifest, readSince, err)
+		evidence := skopeoPullFailureDiagnostics(ctx, environment, registry, repository, manifest, readSince, err)
 		encoded, _ := json.Marshal(evidence)
 		return nil, fmt.Errorf("direct Distribution cleanup repull failed: %w; failure evidence: %s", err, encoded)
 	}
@@ -65,7 +65,7 @@ func verifyDirectDistributionCleanupRecovery(ctx context.Context, environment te
 		diagnosticCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		evidence := directDistributionRecoveryFailureEvidence(diagnosticCtx, environment, repository, reference, readSince,
-			priorRoot, manifest, podmanPull, newBlob, err)
+			priorRoot, manifest, skopeoPull, newBlob, err)
 		encoded, _ := json.Marshal(evidence)
 		return nil, fmt.Errorf("direct Distribution cleanup blob recovery did not anchor: %w; failure evidence: %s", err, encoded)
 	}
@@ -77,13 +77,13 @@ func verifyDirectDistributionCleanupRecovery(ctx context.Context, environment te
 		diagnosticCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		evidence := directDistributionRecoveryFailureEvidence(diagnosticCtx, environment, repository, reference, readSince,
-			priorRoot, manifest, podmanPull, newBlob, err)
+			priorRoot, manifest, skopeoPull, newBlob, err)
 		encoded, _ := json.Marshal(evidence)
 		return nil, fmt.Errorf("protection remained after direct Distribution blob recovery: %w; failure evidence: %s", err, encoded)
 	}
 	return map[string]any{
 		"clientCacheMissingBeforeDelete": cacheCleanup["targetCacheMissing"] == true,
-		"distributionDelete":             deletion, "podmanDigestPull": podmanPull,
+		"distributionDelete":             deletion, "skopeoDigestPull": skopeoPull,
 		"upstreamBlobRequestsBefore": upstreamBefore, "upstreamBlobRequestsAfter": upstreamAfter,
 		"distributionMissesDuringRepull": distributionMisses,
 		"previousBlobTaskID":             testkit.String(priorBlob["id"]), "newBlobTaskID": testkit.String(newBlob["id"]),

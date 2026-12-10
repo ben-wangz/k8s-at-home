@@ -105,45 +105,6 @@ func hashFile(destination io.Writer, root, path string) error {
 	return err
 }
 
-func (environment Environment) BuildAndPush(ctx context.Context, id, stateDir string) (ImageBuild, error) {
-	tag := "test-" + id
-	taggedReference := backendRepository + ":" + tag
-	goImage := environmentValue("REGISTRY_HUB_TEST_GO_IMAGE", "container-registry-mirror.internal.home.geekcity.tech:32443/docker.io/library/golang:1.26-alpine")
-	runtimeImage := environmentValue("REGISTRY_HUB_TEST_RUNTIME_IMAGE", "container-registry-mirror.internal.home.geekcity.tech:32443/gcr.io/distroless/static-debian12:nonroot")
-	goProxy := environmentValue("REGISTRY_HUB_TEST_GOPROXY", "https://goproxy.cn,direct")
-	platform := environmentValue("REGISTRY_HUB_TEST_PLATFORM", "linux/amd64")
-	arguments := []string{
-		"build", "--platform", platform,
-		"--build-arg", "GO_IMAGE=" + goImage,
-		"--build-arg", "RUNTIME_IMAGE=" + runtimeImage,
-		"--build-arg", "GOPROXY=" + goProxy,
-		"--file", filepath.Join(environment.AppDir, "container", "Containerfile"),
-		"--tag", taggedReference, environment.Root,
-	}
-	if _, err := testkit.Command(ctx, "podman", arguments...); err != nil {
-		return ImageBuild{}, err
-	}
-	digestPath := filepath.Join(stateDir, "pushed-image-digest")
-	if err := os.Remove(digestPath); err != nil && !os.IsNotExist(err) {
-		return ImageBuild{}, err
-	}
-	if _, err := testkit.Command(ctx, "podman", "push", "--digestfile", digestPath, taggedReference); err != nil {
-		return ImageBuild{}, err
-	}
-	encodedDigest, err := os.ReadFile(digestPath)
-	if err != nil {
-		return ImageBuild{}, fmt.Errorf("read pushed backend digest: %w", err)
-	}
-	digest := strings.TrimSpace(string(encodedDigest))
-	if !validDigest(digest) {
-		return ImageBuild{}, fmt.Errorf("podman returned an invalid pushed image digest")
-	}
-	if err := os.Chmod(digestPath, 0600); err != nil {
-		return ImageBuild{}, err
-	}
-	return ImageBuild{Reference: backendRepository + "@" + digest, Digest: digest, Tag: tag}, nil
-}
-
 func validDigest(digest string) bool {
 	if !strings.HasPrefix(digest, "sha256:") || len(digest) != 71 {
 		return false
@@ -208,7 +169,14 @@ func environmentValue(name, fallback string) string {
 	return fallback
 }
 
+func MissingImageError() error {
+	return fmt.Errorf("--image is required: provide a prebuilt backend image as repository@sha256:<digest>")
+}
+
 func (environment Environment) UseImageReference(reference string) (ImageBuild, error) {
+	if strings.TrimSpace(reference) == "" {
+		return ImageBuild{}, MissingImageError()
+	}
 	repository, digest, found := strings.Cut(reference, "@sha256:")
 	if !found || repository == "" || len(digest) != 64 {
 		return ImageBuild{}, fmt.Errorf("backend image must be pinned by repository@sha256 digest")

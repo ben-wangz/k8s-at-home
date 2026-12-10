@@ -12,6 +12,7 @@ type Plan struct {
 	Explicit []string
 	Added    []string
 	Order    []string
+	Requires []testkit.Capability
 	Edges    []DependencyEdge
 }
 
@@ -78,7 +79,17 @@ func BuildPlan(cases map[string]testkit.Case, selected []string) (Plan, error) {
 		}
 		return edges[left].Dependency < edges[right].Dependency
 	})
-	return Plan{Explicit: explicit, Added: automatic, Order: order, Edges: edges}, nil
+	requires := make(map[testkit.Capability]bool)
+	var capabilities []testkit.Capability
+	for _, id := range order {
+		for _, capability := range cases[id].Definition.Requires {
+			if !requires[capability] {
+				requires[capability] = true
+				capabilities = append(capabilities, capability)
+			}
+		}
+	}
+	return Plan{Explicit: explicit, Added: automatic, Order: order, Edges: edges, Requires: capabilities}, nil
 }
 
 func normalizeSelection(selected []string, cases map[string]testkit.Case) []string {

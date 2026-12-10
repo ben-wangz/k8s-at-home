@@ -97,9 +97,9 @@ func verifySolidificationCancellationGC(ctx context.Context, environment testkit
 	if err != nil {
 		return nil, err
 	}
-	podmanPull, err := podmanPullPinnedImage(ctx, environment, registry.Basic, repository, testkit.String(oldRootTask["rootDigest"]))
+	skopeoPull, err := skopeoPullPinnedImage(ctx, environment, registry.Basic, repository, testkit.String(oldRootTask["rootDigest"]))
 	if err != nil {
-		evidence := podmanPullFailureDiagnostics(ctx, environment, registry, repository, manifest, readSince, err)
+		evidence := skopeoPullFailureDiagnostics(ctx, environment, registry, repository, manifest, readSince, err)
 		encoded, _ := json.Marshal(evidence)
 		return nil, fmt.Errorf("%w; failure evidence: %s", err, encoded)
 	}
@@ -150,7 +150,7 @@ func verifySolidificationCancellationGC(ctx context.Context, environment testkit
 		diagnosticCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
 		evidence := rootCompletionFailureDiagnostics(diagnosticCtx, environment, repository, reference, readSince,
-			testkit.String(oldRootTask["id"]), testkit.String(oldRootTask["roundID"]), manifest, podmanPull, newBlobTask, err)
+			testkit.String(oldRootTask["id"]), testkit.String(oldRootTask["roundID"]), manifest, skopeoPull, newBlobTask, err)
 		encoded, _ := json.Marshal(evidence)
 		return nil, fmt.Errorf("%w; root completion failure evidence: %s", err, encoded)
 	}
@@ -180,7 +180,7 @@ func verifySolidificationCancellationGC(ctx context.Context, environment testkit
 		"distributionBlobMissesAfterGC": distributionMisses, "upstreamBlobRequestsBefore": upstreamBefore,
 		"upstreamBlobRequestsAfter": upstreamAfter, "cacheAndDistributionMissRecoveredFromUpstream": true,
 		"hubAuthorizedDeleteStatus": deleteStatus, "deletePrincipal": "writer",
-		"podmanDigestPull":  podmanPull,
+		"skopeoDigestPull":  skopeoPull,
 		"oldBlobGeneration": oldBlobGeneration, "newBlobGeneration": newBlobGeneration,
 		"newSolidificationRoundAfterRefetch": true, "newBlobTaskID": newBlobTaskID,
 		"newBlobTaskStatusAfterRefetch": testkit.String(newBlobTask["status"]),

@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-func CreateProxyFixture(ctx context.Context, environment testkit.CaseContext, secretName string, fixtureSources, extraConfig map[string]string) error {
+func CreateProxyFixture(ctx context.Context, environment testkit.CaseContext, secretName, image string, extraConfig map[string]string) error {
 	fixtureName := environment.Release + proxySuffix
 	labels := map[string]string{
 		"app.kubernetes.io/instance": environment.Release,
@@ -18,20 +18,14 @@ func CreateProxyFixture(ctx context.Context, environment testkit.CaseContext, se
 		"registry-hub.io/fixture":    fixtureName,
 	}
 	configData := make(map[string]string, len(extraConfig))
-	for name := range fixtureSources {
-		if !strings.HasSuffix(name, ".go") || strings.Contains(name, "/") || name == "" {
-			return fmt.Errorf("upstream fixture source name %q is invalid", name)
-		}
-	}
 	for key, value := range extraConfig {
 		if key == "" || strings.HasSuffix(key, ".go") || strings.Contains(key, "/") {
 			return fmt.Errorf("upstream fixture ConfigMap key %q is invalid", key)
 		}
 		configData[key] = value
 	}
-	image, err := buildProxyImage(ctx, environment, fixtureSources)
-	if err != nil {
-		return err
+	if image == "" {
+		return fmt.Errorf("upstream proxy fixture image was not resolved in preflight")
 	}
 	resources := []map[string]any{
 		{

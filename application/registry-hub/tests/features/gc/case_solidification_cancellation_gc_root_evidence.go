@@ -10,7 +10,7 @@ import (
 	"github.com/ben-wangz/registry-hub-tests/internal/testkit"
 )
 
-func rootCompletionFailureDiagnostics(ctx context.Context, environment testkit.CaseContext, repository, reference string, since time.Time, previousID, previousRound string, manifest support.Manifest, podmanPull, newBlobTask map[string]any, failure error) map[string]any {
+func rootCompletionFailureDiagnostics(ctx context.Context, environment testkit.CaseContext, repository, reference string, since time.Time, previousID, previousRound string, manifest support.Manifest, skopeoPull, newBlobTask map[string]any, failure error) map[string]any {
 	descriptors := make([]support.Descriptor, 0, len(manifest.Layers)+1)
 	if manifest.Config != nil {
 		descriptors = append(descriptors, *manifest.Config)
@@ -25,7 +25,7 @@ func rootCompletionFailureDiagnostics(ctx context.Context, environment testkit.C
 		"failure":                 failure.Error(),
 		"evidenceType":            "read_only_no_blob_fetch",
 		"evidenceWindowStart":     since.UTC().Format(time.RFC3339Nano),
-		"podmanPull":              podmanPull,
+		"skopeoPull":              skopeoPull,
 		"newBlobTask":             summarizeBlobTask(newBlobTask),
 		"rootTaskHistory":         []map[string]any{},
 		"blobTasks":               map[string]any{},

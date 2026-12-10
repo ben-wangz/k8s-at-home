@@ -1,18 +1,16 @@
 package apimock
 
 import (
+	"crypto/rand"
 	"crypto/tls"
+	"encoding/hex"
 	"net"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 )
-
-const tokenValue = "registry-hub-tests-local-api-token"
 
 type Faults struct {
 	DropRecordCreateResponse  bool
@@ -46,31 +44,20 @@ type Server struct {
 	httpServer   *http.Server
 	serveDone    chan struct{}
 	Port         int
-	ServiceDir   string
+	CA           []byte
+	token        string
 }
 
-func New(directory, barrierName string) (*Server, error) {
-	if err := os.MkdirAll(directory, 0700); err != nil {
-		return nil, err
-	}
-	if err := os.Chmod(directory, 0700); err != nil {
-		return nil, err
-	}
-	certificate, caPEM, err := serverCertificate()
+func New(ip net.IP, barrierName string) (*Server, error) {
+	certificate, caPEM, err := serverCertificate(ip)
 	if err != nil {
 		return nil, err
 	}
-	serviceDir := filepath.Join(directory, "service-account")
-	if err := os.MkdirAll(serviceDir, 0700); err != nil {
+	var token [32]byte
+	if _, err := rand.Read(token[:]); err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(filepath.Join(serviceDir, "ca.crt"), caPEM, 0600); err != nil {
-		return nil, err
-	}
-	if err := os.WriteFile(filepath.Join(serviceDir, "token"), []byte(tokenValue), 0600); err != nil {
-		return nil, err
-	}
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	listener, err := net.Listen("tcp4", "0.0.0.0:0")
 	if err != nil {
 		return nil, err
 	}
@@ -87,15 +74,19 @@ func New(directory, barrierName string) (*Server, error) {
 	api := &Server{
 		objects: make(map[string]map[string]any), barrierName: barrierName,
 		barrierDone: make(chan struct{}), listener: listener, Port: port,
-		ServiceDir: serviceDir, serveDone: make(chan struct{}),
+		CA: caPEM, token: hex.EncodeToString(token[:]), serveDone: make(chan struct{}),
 	}
-	api.httpServer = &http.Server{Handler: http.HandlerFunc(api.handle)}
+	api.httpServer = &http.Server{Handler: http.HandlerFunc(api.handle), ReadHeaderTimeout: 5 * time.Second}
 	tlsListener := tls.NewListener(listener, &tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS12})
 	go func() {
 		defer close(api.serveDone)
 		_ = api.httpServer.Serve(tlsListener)
 	}()
 	return api, nil
+}
+
+func (server *Server) ServiceAccountFiles() map[string][]byte {
+	return map[string][]byte{"ca.crt": server.CA, "token": []byte(server.token)}
 }
 
 func (server *Server) SetFaults(faults Faults) {
@@ -181,7 +172,11 @@ func (server *Server) SetRecordScope(name, scope string) {
 }
 
 func (server *Server) handle(writer http.ResponseWriter, request *http.Request) {
-	if request.Header.Get("Authorization") != "Bearer "+tokenValue {
+	if request.Method == http.MethodGet && request.URL.Path == "/healthz" {
+		writer.WriteHeader(http.StatusOK)
+		return
+	}
+	if request.Header.Get("Authorization") != "Bearer "+server.token {
 		server.writeStatus(writer, http.StatusUnauthorized, "Unauthorized")
 		return
 	}

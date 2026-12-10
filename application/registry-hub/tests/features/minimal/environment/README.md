@@ -6,9 +6,9 @@ Tests use the existing develop namespace in the current Kubernetes context. They
 
 - The active kubeconfig context can access develop and has the namespace-scoped permissions required by the suite.
 - The cluster has a default StorageClass that dynamically provisions PVCs. The chart requests 20Gi for backend payloads, 10Gi for SQLite state, 100Gi for Distribution, and 10Gi for the optional bundled PostgreSQL dependency by default. Tests do not reduce these requests or create PVCs manually. The dedicated emptyDir scenario disables the three Registry Hub data PVCs and confirms that none are created.
-- Install Go 1.26, Helm, kubectl, and Podman. Podman must be able to log in to and push to container-registry.internal.home.geekcity.tech:32443. It must also allow a host-network container to access the workstation loopback address; the initializer-faults case uses this path to reach a local TLS API simulator. client-interop invokes the pinned ORAS CLI with go run oras.land/oras/cmd/oras@v1.2.3. The first run requires an available Go module proxy; the binary and dependencies are cached outside the repository.
+- Install Go 1.26, Helm, and kubectl. The default scenario uses a Skopeo helper Pod for OCI image operations.
 - The workstation can reach the internal registry, the mirror, and the Service ClusterIP assigned to this release. Tests access the Registry and admin API directly through the Service IP and do not start port-forward.
-- Cluster nodes can pull the backend, Distribution, NetworkPolicy probe, and VersityGW v1.8.0 images through the container-registry-mirror.internal.home.geekcity.tech:32443 prefix. VersityGW is pinned to manifest-list digest sha256:30292fc2eeacc67a36993b01f7a7a5e3361a19cced0e80c1d71cfa2a4b0a2499. If the probe image is unavailable, set REGISTRY_HUB_TEST_PROBE_IMAGE to a reachable immutable image reference. Registry credentials must already be configured for Podman and the cluster.
+- Cluster nodes can pull the backend, Distribution, NetworkPolicy probe, and VersityGW v1.8.0 images through the container-registry-mirror.internal.home.geekcity.tech:32443 prefix. VersityGW is pinned to manifest-list digest sha256:30292fc2eeacc67a36993b01f7a7a5e3361a19cced0e80c1d71cfa2a4b0a2499. If the probe image is unavailable, set REGISTRY_HUB_TEST_PROBE_IMAGE to a reachable immutable image reference. Nodes must also be able to pull the pinned Skopeo and BusyBox helper images and the source-matched upstream fixture image.
 
 ## Check the Environment
 
@@ -16,37 +16,33 @@ From any working directory, run the script to check tools, the current context, 
 
     application/registry-hub/tests/features/minimal/environment/scripts/check.sh
 
-To reuse an already built digest image and skip the Podman command requirement:
-
-    application/registry-hub/tests/features/minimal/environment/scripts/check.sh --no-build
-
 The prerequisite check is read-only and does not need access to cluster-scoped StorageClass or PV resources. The installation case verifies that the expected PVCs reach Bound and records the StorageClass assigned by Kubernetes. The installation case also verifies direct access to the Service ClusterIP after deployment.
 
-## Build and Deploy Images
+## Deploy Prebuilt Images
 
-A full run builds the backend from the current workspace using application/registry-hub/container/Containerfile and pushes it to:
+New runs require `--image <repository>@sha256:<digest>`. Build and publish the backend image before starting the runner. Reused runs can use the image recorded in their existing report.
 
-    container-registry.internal.home.geekcity.tech:32443/registry-hub/backend:test-<id>
+The upstream cases resolve their source-matched fixture from the internal registry at preflight and use its manifest digest for the entire run. A missing source tag fails preflight. The platform input for that tag is `REGISTRY_HUB_TEST_PLATFORM` (defaults to `linux/amd64`).
 
-Deployment uses the resolved repository@sha256:... digest and does not depend on a mutable tag. The default build, runtime, and Distribution base images are pulled through the configured mirror. Set these environment variables to use reachable image references:
+Image overrides:
 
-- REGISTRY_HUB_TEST_GO_IMAGE
-- REGISTRY_HUB_TEST_RUNTIME_IMAGE
-- REGISTRY_HUB_TEST_GOPROXY (default: https://goproxy.cn,direct)
 - REGISTRY_HUB_TEST_REGISTRY_IMAGE_REPOSITORY (full registry/repository path)
 - REGISTRY_HUB_TEST_REGISTRY_IMAGE_DIGEST (optional sha256 digest override for a mirrored Distribution image)
 - REGISTRY_HUB_TEST_ZOT_IMAGE (optional immutable image reference for the referrers-migration fixture)
-- REGISTRY_HUB_TEST_PLATFORM (default: linux/amd64)
 
 An example Distribution image reference is container-registry-mirror.internal.home.geekcity.tech:32443/docker.io/library/registry. The chart's current default version is used. Do not pre-create admin or internal Registry Secrets. The minimal [config.yaml](../config.yaml) is empty, and the initialization Job generates and persistently reuses the required credentials. Environment values override the backend image registry, repository, and digest, plus the Distribution image registry and repository; set the optional Distribution digest override when the mirrored manifest has a different digest.
 
-Use run --image <repository>@sha256:<digest> to specify an existing backend image. The report records prebuilt-image mode. The image must still be pullable by nodes in develop.
+The report records `prebuilt-image` mode. The backend image must be pullable by nodes in develop.
 
 ## Run and Preserve Failures
 
 Run the full suite:
 
-    application/registry-hub/tests/features/minimal/run.sh run
+    application/registry-hub/tests/features/minimal/run.sh run --image <repository>@sha256:<digest>
+
+Each scenario reuses one Skopeo Pod, with fresh storage for each copy. Operation evidence appears under the case output directory in `skopeo-*` folders. `command.json` records the exit code and `stdout.log` and `stderr.log` record the command streams. Failed operations also record `pod.log` and `events.log` before cleanup. The initializer uses separate short-lived Pods and records their process output under the Pod name. The runner removes helper Pods and Secrets by run label even when it preserves a failed backend environment.
+
+The initializer and corrupt-layer control fixture require a callback from develop to the runner. The runner detects its IPv4 address, or uses `REGISTRY_HUB_TEST_CALLBACK_IP` when more than one local IPv4 address is present.
 
 Print the deterministic plan without connecting to the cluster or building an image:
 

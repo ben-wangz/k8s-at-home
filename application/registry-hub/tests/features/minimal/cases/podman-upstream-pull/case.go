@@ -4,9 +4,9 @@ import (
 	"context"
 	"embed"
 	"fmt"
+	"github.com/ben-wangz/registry-hub-tests/internal/ociexec"
+	"github.com/ben-wangz/registry-hub-tests/internal/testpod"
 	"net/url"
-	"os"
-	"path/filepath"
 
 	"github.com/ben-wangz/registry-hub-tests/features/minimal/cases/support"
 	"github.com/ben-wangz/registry-hub-tests/internal/testkit"
@@ -42,13 +42,9 @@ func Run(ctx context.Context, environment testkit.CaseContext) error {
 		return fmt.Errorf("client Registry Service URL is invalid")
 	}
 
-	podmanRoot, err := os.MkdirTemp("", "rhpull-")
+	executor := ociexec.Executor{Cluster: testpod.Cluster{Env: environment}}
+	callbackIP, err := testpod.CallbackIP()
 	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(podmanRoot)
-	authFile := filepath.Join(podmanRoot, "auth.json")
-	if err := os.WriteFile(authFile, []byte(`{"auths":{}}`), 0600); err != nil {
 		return err
 	}
 
@@ -59,30 +55,19 @@ func Run(ctx context.Context, environment testkit.CaseContext) error {
 		{name: "platform-digest", reference: serviceImage + "@" + upstreamAMD64ManifestDigest},
 	}
 	results := make([]map[string]string, 0, len(pulls))
-	for index, pull := range pulls {
-		storageRoot, err := os.MkdirTemp(podmanRoot, pull.name+"-storage-")
+	for _, pull := range pulls {
+		manifest, err := executor.Pull(ctx, pull.reference)
 		if err != nil {
-			return err
+			return fmt.Errorf("Skopeo pull by %s %s: %w", pull.name, pull.reference, err)
 		}
-		runRoot := filepath.Join(podmanRoot, fmt.Sprintf("r%d", index))
-		storageRoot = filepath.Join(storageRoot, "store")
-		_, err = testkit.Command(ctx, "podman",
-			"--root", storageRoot,
-			"--runroot", runRoot,
-			"--storage-driver=vfs",
-			"pull",
-			"--authfile", authFile,
-			"--tls-verify=false",
-			"--platform=linux/amd64",
-			"docker://"+pull.reference,
-		)
-		if err != nil {
-			return fmt.Errorf("Podman pull by %s %s: %w", pull.name, pull.reference, err)
+		got := support.Digest(manifest)
+		if got != upstreamAMD64ManifestDigest {
+			return fmt.Errorf("Skopeo pull by %s selected manifest %s, expected %s", pull.name, support.Digest(manifest), upstreamAMD64ManifestDigest)
 		}
-		results = append(results, map[string]string{"mode": pull.name, "reference": pull.reference})
+		results = append(results, map[string]string{"mode": pull.name, "reference": pull.reference, "selectedManifestDigest": upstreamAMD64ManifestDigest})
 	}
-	if err := verifyPodmanRejectsCorruptLayer(ctx, podmanRoot); err != nil {
-		return fmt.Errorf("Podman accepted a layer whose bytes do not match its descriptor: %w", err)
+	if err := verifyCorruptLayerRejection(ctx, callbackIP, executor.Pull); err != nil {
+		return err
 	}
 
 	return support.WriteResult(environment, map[string]any{
@@ -93,6 +78,6 @@ func Run(ctx context.Context, environment testkit.CaseContext) error {
 		"platformManifestDigest": upstreamAMD64ManifestDigest,
 		"pulls":                  results,
 		"corruptLayerRejected":   true,
-		"podmanStorageIsolated":  true,
+		"skopeoStorageIsolated":  true,
 	})
 }

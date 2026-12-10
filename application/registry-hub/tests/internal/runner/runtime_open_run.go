@@ -112,7 +112,7 @@ func (runtime *Runtime) resumeRun(ctx context.Context, scenarioID, id, stateDir,
 	return report, registration, identity.UID, owner, nil
 }
 
-func (runtime *Runtime) prepareEnvironment(ctx context.Context, leaseErrors <-chan error, baseValues, id, stateDir string, source environment.SourceIdentity, requestedImage string, report *testkit.RunRecord, registration *environment.Registration) error {
+func (runtime *Runtime) prepareEnvironment(ctx context.Context, leaseErrors <-chan error, baseValues, stateDir string, source environment.SourceIdentity, requestedImage string, report *testkit.RunRecord, registration *environment.Registration) error {
 	if err := checkLease(ctx, leaseErrors); err != nil {
 		return err
 	}
@@ -128,7 +128,7 @@ func (runtime *Runtime) prepareEnvironment(ctx context.Context, leaseErrors <-ch
 	} else if report.ImageReference != "" {
 		image, err = runtime.Environment.UseImageReference(report.ImageReference)
 	} else {
-		image, err = runtime.Environment.BuildAndPush(ctx, id, stateDir)
+		return environment.MissingImageError()
 	}
 	if err != nil {
 		return err
@@ -143,7 +143,7 @@ func (runtime *Runtime) prepareEnvironment(ctx context.Context, leaseErrors <-ch
 	}
 	if report.EnvironmentValuesSHA256 != "" && report.EnvironmentValuesSHA256 != valuesHash ||
 		registration.EnvironmentValuesSHA256 != "" && registration.EnvironmentValuesSHA256 != valuesHash {
-		return fmt.Errorf("environment values changed for run ID %s", id)
+		return fmt.Errorf("environment values changed for run ID %s", report.ID)
 	}
 	if report.ImageReference != "" && report.ImageReference != image.Reference {
 		return fmt.Errorf("preserved environment image digest does not match the local report")
@@ -153,10 +153,8 @@ func (runtime *Runtime) prepareEnvironment(ctx context.Context, leaseErrors <-ch
 	report.ValuesFile = valuesPath
 	report.EnvironmentValuesSHA256 = valuesHash
 	report.SourceSHA256 = source.SHA256
-	if requestedImage != "" {
+	if requestedImage != "" || report.Mode == "" {
 		report.Mode = "prebuilt-image"
-	} else if report.Mode == "" {
-		report.Mode = "build-and-push"
 	}
 	registration.ImageReference = image.Reference
 	registration.ImageDigest = image.Digest
@@ -189,8 +187,9 @@ func (runtime *Runtime) makeCaseContext(ctx context.Context, scenario ScenarioDe
 		Fullname: report.Fullname, KubeContext: report.KubeContext,
 		ClientURL: "http://" + client.Address, AdminURL: "http://" + admin.Address,
 		ValuesFile: report.ValuesFile, ChartDir: runtime.Environment.ChartDir,
-		BaseValues:     filepath.Join(stateDir, "scenario-values.yaml"),
-		ImageReference: report.ImageReference, ImageDigest: report.ImageDigest, StateDir: stateDir,
+		BaseValues:           filepath.Join(stateDir, "scenario-values.yaml"),
+		UpstreamFixtureImage: preflight.UpstreamFixtureImage,
+		ImageReference:       report.ImageReference, ImageDigest: report.ImageDigest, StateDir: stateDir,
 	}
 	path := filepath.Join(stateDir, "context.json")
 	if err := testkit.WriteJSONAtomic(path, value); err != nil {

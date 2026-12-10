@@ -23,8 +23,9 @@ type Environment struct {
 }
 
 type PreflightResult struct {
-	KubeContext    string   `json:"kubeContext"`
-	AvailableTools []string `json:"availableTools"`
+	KubeContext          string   `json:"kubeContext"`
+	AvailableTools       []string `json:"availableTools"`
+	UpstreamFixtureImage string   `json:"upstreamFixtureImage,omitempty"`
 }
 
 func New(root string) (Environment, error) {
@@ -53,10 +54,12 @@ func (environment Environment) CurrentContext(ctx context.Context) (string, erro
 	return name, nil
 }
 
-func (environment Environment) Check(ctx context.Context, needsPodman bool) (PreflightResult, error) {
+func (environment Environment) Check(ctx context.Context, capabilities []testkit.Capability) (PreflightResult, error) {
 	required := []string{"go", "helm", "kubectl"}
-	if needsPodman {
-		required = append(required, "podman")
+	for _, capability := range capabilities {
+		if capability == testkit.RequiresLegacyFixtureBuild {
+			required = append(required, "podman")
+		}
 	}
 	for _, name := range required {
 		if _, err := exec.LookPath(name); err != nil {
@@ -85,6 +88,11 @@ func (environment Environment) Check(ctx context.Context, needsPodman bool) (Pre
 			return PreflightResult{}, err
 		}
 	}
+	for _, permission := range extraPermissions(capabilities) {
+		if err := environment.requireCan(ctx, permission[0], permission[1]); err != nil {
+			return PreflightResult{}, err
+		}
+	}
 	for _, resource := range []string{"resourcequotas", "limitranges"} {
 		if _, err := testkit.Command(ctx, "kubectl", "-n", Namespace, "get", resource, "-o", "json"); err != nil {
 			return PreflightResult{}, fmt.Errorf("cannot inspect namespace %s %s: %w", Namespace, resource, err)
@@ -99,8 +107,29 @@ func (environment Environment) Check(ctx context.Context, needsPodman bool) (Pre
 	return PreflightResult{KubeContext: contextName, AvailableTools: required}, nil
 }
 
+func extraPermissions(capabilities []testkit.Capability) [][2]string {
+	var events, exec bool
+	for _, capability := range capabilities {
+		events = events || capability == testkit.RequiresPodCallback || capability == testkit.RequiresContainerClient
+		exec = exec || capability == testkit.RequiresContainerClient
+	}
+	var permissions [][2]string
+	if events {
+		permissions = append(permissions, [2]string{"list", "events"})
+	}
+	if exec {
+		permissions = append(permissions, [2]string{"create", "pods/exec"}, [2]string{"get", "pods/exec"})
+	}
+	return permissions
+}
+
 func (environment Environment) requireCan(ctx context.Context, verb, resource string) error {
-	result, err := testkit.Command(ctx, "kubectl", "auth", "can-i", verb, resource, "-n", Namespace)
+	kind, subresource, _ := strings.Cut(resource, "/")
+	args := []string{"auth", "can-i", verb, kind, "-n", Namespace}
+	if subresource != "" {
+		args = append(args, "--subresource", subresource)
+	}
+	result, err := testkit.Command(ctx, "kubectl", args...)
 	if err != nil {
 		return fmt.Errorf("check namespace permission %s %s: %w", verb, resource, err)
 	}

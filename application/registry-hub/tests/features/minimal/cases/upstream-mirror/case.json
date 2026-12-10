@@ -2,6 +2,7 @@
   "id": "upstream-mirror",
   "description": "Verify the upstream mirror scenario.",
   "dependsOn": ["installation"],
+  "requires": ["upstream-fixture-image"],
   "timeoutSeconds": 2700,
   "preconditions": ["The feature configuration is deployed and all declared dependencies have passed."],
   "assertions": ["All case-specific behavior is verified by the declared checks."],

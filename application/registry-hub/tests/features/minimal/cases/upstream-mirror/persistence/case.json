@@ -2,6 +2,7 @@
   "id": "upstream-persistence-fixture",
   "description": "Build and verify one completed upstream image for storage persistence tests.",
   "dependsOn": ["installation"],
+  "requires": ["upstream-fixture-image"],
   "timeoutSeconds": 360,
   "preconditions": ["An isolated backend and controlled upstream fixture are available."],
   "assertions": ["The client supplies missing blob demand and the root solidifies within 90 seconds.", "Local reads preserve bytes and avoid additional upstream requests."],

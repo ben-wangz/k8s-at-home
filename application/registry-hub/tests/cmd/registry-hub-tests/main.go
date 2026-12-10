@@ -105,14 +105,11 @@ func planCases(runtime *runner.Runtime, arguments []string) error {
 func checkEnvironment(ctx context.Context, runtime *runner.Runtime, arguments []string) error {
 	flags := flag.NewFlagSet("check", flag.ContinueOnError)
 	scenario := flags.String("scenario", "feature-minimal", "test scenario ID")
-	noBuild := flags.Bool("no-build", false, "skip Podman requirement")
+	flags.Bool("no-build", false, "deprecated compatibility flag; checks follow the selected scenario")
 	if err := flags.Parse(arguments); err != nil {
 		return err
 	}
-	if _, err := runtime.CasesForScenario(*scenario); err != nil {
-		return err
-	}
-	result, err := runtime.Check(ctx, !*noBuild)
+	result, err := runtime.Check(ctx, *scenario)
 	if err != nil {
 		return err
 	}

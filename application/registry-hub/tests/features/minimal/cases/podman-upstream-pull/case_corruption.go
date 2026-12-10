@@ -8,16 +8,15 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
-	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
-	"github.com/ben-wangz/registry-hub-tests/internal/testkit"
+	"github.com/ben-wangz/registry-hub-tests/internal/ociexec"
 )
 
 const corruptRegistryManifestType = "application/vnd.docker.distribution.manifest.v2+json"
@@ -40,31 +39,33 @@ type corruptRegistryFixture struct {
 
 var zeroTime = time.Unix(0, 0).UTC()
 
-func verifyPodmanRejectsCorruptLayer(ctx context.Context, root string) error {
+func verifyCorruptLayerRejection(ctx context.Context, ip net.IP, pull func(context.Context, string) ([]byte, error)) error {
 	fixture, err := newCorruptRegistryFixture()
 	if err != nil {
 		return err
 	}
-	server := httptest.NewServer(http.HandlerFunc(fixture.serveHTTP))
+	listener, err := net.Listen("tcp4", net.JoinHostPort(ip.String(), "0"))
+	if err != nil {
+		return err
+	}
+	server := &http.Server{Handler: http.HandlerFunc(fixture.serveHTTP), ReadHeaderTimeout: 5 * time.Second}
+	go func() { _ = server.Serve(listener) }()
 	defer server.Close()
-	podmanRoot, err := os.MkdirTemp("", "rhc-")
+	reference := listener.Addr().String() + "/"
+	manifest, err := pull(ctx, reference+"healthy:latest")
 	if err != nil {
-		return err
+		return fmt.Errorf("environment or OCI client: control pull from the runner fixture failed: %w", err)
 	}
-	defer os.RemoveAll(podmanRoot)
-	storageRoot, err := os.MkdirTemp(podmanRoot, "storage-")
-	if err != nil {
-		return err
+	if contentDigest(manifest) != fixture.manifestDigest {
+		return fmt.Errorf("control pull returned an unexpected manifest digest")
 	}
-	runRoot := filepath.Join(podmanRoot, "runroot")
-	reference := server.Listener.Addr().String() + "/corrupt:latest"
-	_, pullErr := testkit.Command(ctx, "podman", "--root", filepath.Join(storageRoot, "store"), "--runroot", runRoot,
-		"--storage-driver=vfs", "pull", "--tls-verify=false", "docker://"+reference)
-	if pullErr == nil {
-		return fmt.Errorf("pull of %s succeeded despite a blob digest mismatch", reference)
+	_, err = pull(ctx, reference+"corrupt:latest")
+	if err == nil {
+		return fmt.Errorf("Skopeo accepted a blob despite its digest mismatch")
 	}
-	if !strings.Contains(strings.ToLower(pullErr.Error()), "digest") {
-		return fmt.Errorf("pull failed without reporting a digest error: %w", pullErr)
+	var copyErr *ociexec.CopyError
+	if !errors.As(err, &copyErr) || !strings.Contains(copyErr.Stderr, fixture.layerDigest) || !strings.Contains(strings.ToLower(copyErr.Stderr), "digest") {
+		return fmt.Errorf("corrupt pull failed without reporting the expected blob digest %s: %w", fixture.layerDigest, err)
 	}
 	return nil
 }
@@ -147,14 +148,23 @@ func (f corruptRegistryFixture) serveHTTP(writer http.ResponseWriter, request *h
 		writer.WriteHeader(http.StatusOK)
 		return
 	}
-	path := strings.TrimPrefix(request.URL.Path, "/v2/corrupt/")
+	resource := strings.TrimPrefix(request.URL.Path, "/v2/")
+	repository, path, _ := strings.Cut(resource, "/")
+	if repository != "healthy" && repository != "corrupt" {
+		http.NotFound(writer, request)
+		return
+	}
 	switch {
 	case path == "manifests/latest":
 		writeRegistryFixtureObject(writer, request, corruptRegistryManifestType, f.manifestDigest, f.manifest)
 	case path == "blobs/"+f.configDigest:
 		writeRegistryFixtureObject(writer, request, "application/octet-stream", f.configDigest, f.config)
 	case path == "blobs/"+f.layerDigest:
-		writeRegistryFixtureObject(writer, request, "application/octet-stream", f.layerDigest, f.corruptLayer)
+		layer := f.layer
+		if repository == "corrupt" {
+			layer = f.corruptLayer
+		}
+		writeRegistryFixtureObject(writer, request, "application/octet-stream", f.layerDigest, layer)
 	default:
 		http.NotFound(writer, request)
 	}

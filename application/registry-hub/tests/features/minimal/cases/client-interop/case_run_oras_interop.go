@@ -172,12 +172,6 @@ func oras(ctx context.Context, directory string, arguments ...string) (testkit.C
 	return testkit.CommandDir(ctx, directory, "go", command...)
 }
 
-func podman(ctx context.Context, storageRoot, runRoot string, arguments ...string) (testkit.CommandResult, error) {
-	command := []string{"--root", storageRoot, "--runroot", runRoot, "--storage-driver=vfs"}
-	command = append(command, arguments...)
-	return testkit.Command(ctx, "podman", command...)
-}
-
 func imageRootfsArchive(runID string) ([]byte, error) {
 	var buffer bytes.Buffer
 	writer := tar.NewWriter(&buffer)

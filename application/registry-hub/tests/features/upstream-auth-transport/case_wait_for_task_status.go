@@ -222,7 +222,11 @@ func createProxyFixture(ctx context.Context, environment testkit.CaseContext, se
 	if err != nil {
 		return err
 	}
-	return CreateProxyFixture(ctx, environment, secretName, fixtureSources, nil)
+	image, err := buildProxyImage(ctx, environment, fixtureSources)
+	if err != nil {
+		return err
+	}
+	return CreateProxyFixture(ctx, environment, secretName, image, nil)
 }
 
 func FixtureSources() (map[string]string, error) {

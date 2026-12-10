@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"github.com/ben-wangz/registry-hub-tests/internal/environment"
 	"github.com/ben-wangz/registry-hub-tests/internal/testkit"
+	"github.com/ben-wangz/registry-hub-tests/internal/testpod"
 	"path/filepath"
+	"slices"
 	"time"
 )
 
@@ -16,6 +18,11 @@ func (runtime *Runtime) Run(ctx context.Context, options RunOptions) error {
 		return err
 	}
 	options.Scenario = scenario.ID
+	if !options.Reuse || options.Image != "" {
+		if _, err := runtime.Environment.UseImageReference(options.Image); err != nil {
+			return err
+		}
+	}
 	if options.Reuse && options.ID == "" {
 		return fmt.Errorf("--reuse requires an explicit --id")
 	}
@@ -39,16 +46,7 @@ func (runtime *Runtime) Run(ctx context.Context, options RunOptions) error {
 		}
 		printPlan(plan)
 	}
-	needsPodman := options.Image == "" && !options.Reuse
-	if !options.CreateOnly {
-		for _, caseID := range plan.Order {
-			switch caseID {
-			case "initializer-faults", "client-interop", "podman-upstream-pull", "upstream-mirror", "upstream-persistence-fixture", "large-layer-performance", "feature-upstream-auth-transport", "feature-gc", "quota-convergence", "feature-history-retention":
-				needsPodman = true
-			}
-		}
-	}
-	preflight, err := runtime.Environment.Check(ctx, needsPodman)
+	preflight, err := runtime.checkPlan(ctx, plan)
 	if err != nil {
 		return err
 	}
@@ -92,6 +90,12 @@ func (runtime *Runtime) Run(ctx context.Context, options RunOptions) error {
 		stopLease()
 		return runtime.preserveRunFailure(cause, state, stateDir, registration, registrationUID, &report)
 	}
+	if preflight.UpstreamFixtureImage != "" {
+		if report.UpstreamFixtureImage != "" && report.UpstreamFixtureImage != preflight.UpstreamFixtureImage {
+			return preserve(fmt.Errorf("upstream fixture digest changed for run ID %s; use a new ID", id), "failed")
+		}
+		report.UpstreamFixtureImage = preflight.UpstreamFixtureImage
+	}
 	expectedFixtureHash := report.ScenarioFixtureSHA256
 	if expectedFixtureHash == "" {
 		expectedFixtureHash = registration.ScenarioFixtureSHA256
@@ -118,7 +122,7 @@ func (runtime *Runtime) Run(ctx context.Context, options RunOptions) error {
 	if err := runtime.Environment.UpdateRegistration(leaseContext, registration); err != nil {
 		return preserve(err, "failed")
 	}
-	if err := runtime.prepareEnvironment(leaseContext, leaseErrors, scenarioValues, id, stateDir, source, options.Image, &report, &registration); err != nil {
+	if err := runtime.prepareEnvironment(leaseContext, leaseErrors, scenarioValues, stateDir, source, options.Image, &report, &registration); err != nil {
 		err = errors.Join(err, checkLease(leaseContext, leaseErrors))
 		return preserve(err, stateForError(leaseContext, err))
 	}
@@ -140,6 +144,12 @@ func (runtime *Runtime) Run(ctx context.Context, options RunOptions) error {
 	caseContext, contextPath, err := runtime.makeCaseContext(leaseContext, scenario, id, stateDir, &report, preflight)
 	if err != nil {
 		return preserve(err, "failed")
+	}
+	helpers := slices.Contains(plan.Requires, testkit.RequiresContainerClient) || slices.Contains(plan.Requires, testkit.RequiresPodCallback)
+	if helpers && options.Reuse {
+		if err := runtime.cleanupTestHelpers(ctx, caseContext, owner); err != nil {
+			return preserve(err, "cleanup_failed")
+		}
 	}
 	report.State = "running"
 	report.Attempt++
@@ -163,6 +173,13 @@ func (runtime *Runtime) Run(ctx context.Context, options RunOptions) error {
 		return preserve(err, "failed")
 	}
 	failedCase, runErr := runtime.executeCases(leaseContext, leaseErrors, id, stateDir, contextPath, caseContext, caseIndex, plan, &report)
+	if helpers {
+		cleanupErr := runtime.cleanupTestHelpers(ctx, caseContext, owner)
+		if cleanupErr != nil && runErr == nil {
+			return preserve(cleanupErr, "cleanup_failed")
+		}
+		runErr = errors.Join(runErr, cleanupErr)
+	}
 	if runErr != nil {
 		applyRemainingStates(report.Cases, plan.Order, caseIndex, failedCase, runErr)
 		return preserve(runErr, stateForError(leaseContext, runErr))
@@ -180,4 +197,13 @@ func (runtime *Runtime) Run(ctx context.Context, options RunOptions) error {
 	}
 	printSummary(report)
 	return nil
+}
+
+func (runtime *Runtime) cleanupTestHelpers(ctx context.Context, env testkit.CaseContext, owner string) error {
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 25*time.Second)
+	defer cancel()
+	if err := runtime.Environment.RenewLease(cleanupCtx, env.RunID, owner); err != nil {
+		return fmt.Errorf("verify run ownership before deleting test helpers: %w", err)
+	}
+	return (testpod.Cluster{Env: env}).Cleanup(cleanupCtx)
 }

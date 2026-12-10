@@ -7,8 +7,8 @@ import (
 	"github.com/ben-wangz/registry-hub-tests/features/minimal/cases/support"
 	"github.com/ben-wangz/registry-hub-tests/internal/apimock"
 	"github.com/ben-wangz/registry-hub-tests/internal/testkit"
-	"os"
-	"path/filepath"
+	"github.com/ben-wangz/registry-hub-tests/internal/testpod"
+	"net"
 	"strings"
 	"sync"
 	"time"
@@ -29,7 +29,9 @@ type harness struct {
 	environment testkit.CaseContext
 	identity    identity
 	api         *apimock.Server
-	apiDir      string
+	callbackIP  net.IP
+	secretName  string
+	label       string
 }
 
 func New() (testkit.Case, error) {
@@ -41,12 +43,13 @@ func New() (testkit.Case, error) {
 }
 
 func Run(ctx context.Context, environment testkit.CaseContext) error {
-	if _, err := testkit.Command(ctx, "podman", "pull", environment.ImageReference); err != nil {
-		return fmt.Errorf("pull the exact backend test image: %w", err)
+	ip, err := testpod.CallbackIP()
+	if err != nil {
+		return err
 	}
 	var results []map[string]any
 	run := func(name, barrier string, scenario func(*harness) (map[string]any, error)) error {
-		result, err := runScenario(ctx, environment, name, barrier, scenario)
+		result, err := runScenario(ctx, environment, ip, len(results) == 0, name, barrier, scenario)
 		if err != nil {
 			return fmt.Errorf("initializer scenario %s: %w", name, err)
 		}
@@ -167,29 +170,6 @@ func Run(ctx context.Context, environment testkit.CaseContext) error {
 	return support.WriteResult(environment, map[string]any{"scenarios": results, "productionImage": environment.ImageReference})
 }
 
-func runScenario(ctx context.Context, environment testkit.CaseContext, name, barrier string, scenario func(*harness) (map[string]any, error)) (map[string]any, error) {
-	apiDir := filepath.Join(environment.OutputDir, "api-mock-"+name)
-	if err := os.RemoveAll(apiDir); err != nil {
-		return nil, err
-	}
-	defer os.RemoveAll(apiDir)
-	api, err := apimock.New(apiDir, barrier)
-	if err != nil {
-		return nil, err
-	}
-	defer api.Close()
-	h := &harness{environment: environment, identity: testIdentity(environment), api: api, apiDir: apiDir}
-	return scenario(h)
-}
-
-func (h *harness) runOne(ctx context.Context) error {
-	runContext, cancel := context.WithTimeout(ctx, 90*time.Second)
-	defer cancel()
-	arguments := h.podmanArguments()
-	_, err := testkit.Command(runContext, "podman", arguments...)
-	return err
-}
-
 func (h *harness) runConcurrent(ctx context.Context) error {
 	var wait sync.WaitGroup
 	errorsChannel := make(chan error, 2)
@@ -213,9 +193,12 @@ func (h *harness) runConcurrent(ctx context.Context) error {
 }
 
 func (h *harness) expectFailure(ctx context.Context, expected string) error {
-	err := h.runOne(ctx)
-	if err == nil || !strings.Contains(strings.ToLower(err.Error()), strings.ToLower(expected)) {
-		return fmt.Errorf("initializer error %v did not contain %q", err, expected)
+	exit, err := h.runPod(ctx)
+	if err != nil {
+		return err
+	}
+	if exit.Code != 1 || !strings.Contains(strings.ToLower(exit.Logs), strings.ToLower(expected)) {
+		return fmt.Errorf("initializer exited %d, expected exit 1 and logs containing %q", exit.Code, expected)
 	}
 	return nil
 }

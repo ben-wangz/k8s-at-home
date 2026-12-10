@@ -11,38 +11,6 @@ import (
 	"github.com/ben-wangz/registry-hub-tests/internal/testkit"
 )
 
-func (h *harness) podmanArguments() []string {
-	identity := h.identity
-	return []string{
-		"run", "--rm", "--pull=never", "--network=host", "--user=0:0",
-		"--volume", h.api.ServiceDir + ":/registry-hub-test-service-account:ro",
-		"--env", "KUBERNETES_SERVICE_HOST=127.0.0.1",
-		"--env", fmt.Sprintf("KUBERNETES_SERVICE_PORT_HTTPS=%d", h.api.Port),
-		"--env", "KUBERNETES_SERVICE_ACCOUNT_DIR=/registry-hub-test-service-account",
-		"--env", "POD_NAMESPACE=develop",
-		"--env", "REGISTRY_HUB_INIT_INSTANCE=" + identity.Instance,
-		"--env", "REGISTRY_HUB_INIT_SECRET_NAME=" + identity.InternalSecret,
-		"--env", "REGISTRY_HUB_INIT_RECORD_NAME=" + identity.InternalRecord,
-		"--env", "REGISTRY_HUB_INIT_SCOPE=" + scopeHash("internal/"+identity.Instance),
-		"--env", "REGISTRY_HUB_INIT_SERVICE_NAME=" + identity.Instance + "-registry",
-		"--env", "REGISTRY_HUB_INIT_AUTH=true",
-		"--env", "REGISTRY_HUB_INIT_TLS=true",
-		"--env", "REGISTRY_HUB_INIT_HTTP_SECRET=true",
-		"--env", "REGISTRY_HUB_INIT_AUTH_KEY=config.json",
-		"--env", "REGISTRY_HUB_INIT_HTPASSWD_KEY=htpasswd",
-		"--env", "REGISTRY_HUB_INIT_CA_KEY=ca.crt",
-		"--env", "REGISTRY_HUB_INIT_CERTIFICATE_KEY=tls.crt",
-		"--env", "REGISTRY_HUB_INIT_PRIVATE_KEY_KEY=tls.key",
-		"--env", "REGISTRY_HUB_INIT_HTTP_SECRET_KEY=http-secret",
-		"--env", "REGISTRY_HUB_INIT_ADMIN_AUTH=true",
-		"--env", "REGISTRY_HUB_INIT_ADMIN_SECRET_NAME=" + identity.AdminSecret,
-		"--env", "REGISTRY_HUB_INIT_ADMIN_RECORD_NAME=" + identity.AdminRecord,
-		"--env", "REGISTRY_HUB_INIT_ADMIN_SCOPE=" + scopeHash("admin/"+identity.Instance),
-		"--env", "REGISTRY_HUB_INIT_ADMIN_KEY=config.json",
-		h.environment.ImageReference, "initialize",
-	}
-}
-
 func verifyPersistedStateScenario(ctx context.Context, h *harness, scenario string) (map[string]any, error) {
 	if err := h.runOne(ctx); err != nil {
 		return nil, err

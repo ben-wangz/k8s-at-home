@@ -39,12 +39,13 @@ func resourceIdentity(object map[string]any) (testkit.ResourceIdentity, error) {
 }
 
 func knownFixtureName(release, name string) bool {
-	for _, suffix := range []string{"admin", "auth", "htpasswd", "tls", "http", "client-auth", "history-admin", "upstream-auth", "upstream-proxy", "backend-s3", "registry-s3", "registry-s3-tls", "referrers-probe", "referrers-migration-config", "referrers-migration-registry", "quota-seed", "state-seed-tasks", "state-seed-events", "state-verify-events"} {
+	for _, suffix := range []string{"admin", "auth", "htpasswd", "tls", "http", "client-auth", "history-admin", "upstream-auth", "upstream-proxy", "backend-s3", "registry-s3", "registry-s3-tls", "referrers-probe", "referrers-migration-config", "referrers-migration-registry", "quota-seed", "state-seed-tasks", "state-seed-events", "state-verify-events", "oci-client"} {
 		if name == release+"-external-"+suffix {
 			return true
 		}
 	}
-	return false
+	suffix, ok := strings.CutPrefix(name, release+"-external-init-")
+	return ok && testkit.ValidateRunID(suffix) == nil
 }
 
 func deleteOwnedPVC(ctx context.Context, release string, identity testkit.ResourceIdentity) error {

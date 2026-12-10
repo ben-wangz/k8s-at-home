@@ -89,7 +89,7 @@ func Run(ctx context.Context, environment testkit.CaseContext) (runErr error) {
 	if results["background"], runErr = verifyBackgroundRetry(ctx, environment, registry); runErr != nil {
 		return fmt.Errorf("verify background retry resume: %w", runErr)
 	}
-	if results["podman"], runErr = verifyPodmanResume(ctx, environment); runErr != nil {
+	if results["skopeo"], runErr = verifySkopeoResume(ctx, environment); runErr != nil {
 		return fmt.Errorf("verify Podman pull: %w", runErr)
 	}
 	return nil

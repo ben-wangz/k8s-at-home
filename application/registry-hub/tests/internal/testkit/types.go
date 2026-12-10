@@ -16,6 +16,7 @@ type Definition struct {
 	Assertions     []string          `json:"assertions"`
 	Checks         []CheckDefinition `json:"checks,omitempty"`
 	Outputs        []string          `json:"outputs"`
+	Requires       []Capability      `json:"requires,omitempty"`
 	Requirements   []string          `json:"requirements"`
 }
 
@@ -37,23 +38,24 @@ type Case struct {
 }
 
 type CaseContext struct {
-	RunID             string                    `json:"runId"`
-	ScenarioID        string                    `json:"scenarioId"`
-	CaseID            string                    `json:"caseId"`
-	Namespace         string                    `json:"namespace"`
-	Release           string                    `json:"release"`
-	Fullname          string                    `json:"fullname"`
-	KubeContext       string                    `json:"kubeContext"`
-	ClientURL         string                    `json:"clientUrl"`
-	AdminURL          string                    `json:"adminUrl"`
-	ChartDir          string                    `json:"chartDir"`
-	BaseValues        string                    `json:"baseValues"`
-	ValuesFile        string                    `json:"valuesFile"`
-	ImageReference    string                    `json:"imageReference"`
-	ImageDigest       string                    `json:"imageDigest"`
-	StateDir          string                    `json:"stateDir"`
-	OutputDir         string                    `json:"outputDir"`
-	DependencyResults map[string]CaseResultFile `json:"dependencyResults,omitempty"`
+	RunID                string                    `json:"runId"`
+	ScenarioID           string                    `json:"scenarioId"`
+	CaseID               string                    `json:"caseId"`
+	Namespace            string                    `json:"namespace"`
+	Release              string                    `json:"release"`
+	Fullname             string                    `json:"fullname"`
+	KubeContext          string                    `json:"kubeContext"`
+	ClientURL            string                    `json:"clientUrl"`
+	AdminURL             string                    `json:"adminUrl"`
+	ChartDir             string                    `json:"chartDir"`
+	BaseValues           string                    `json:"baseValues"`
+	ValuesFile           string                    `json:"valuesFile"`
+	ImageReference       string                    `json:"imageReference"`
+	UpstreamFixtureImage string                    `json:"upstreamFixtureImage,omitempty"`
+	ImageDigest          string                    `json:"imageDigest"`
+	StateDir             string                    `json:"stateDir"`
+	OutputDir            string                    `json:"outputDir"`
+	DependencyResults    map[string]CaseResultFile `json:"dependencyResults,omitempty"`
 }
 
 type RunRecord struct {
@@ -75,6 +77,7 @@ type RunRecord struct {
 	WorktreeStatus          string                `json:"worktreeStatus,omitempty"`
 	ImageReference          string                `json:"imageReference,omitempty"`
 	ImageDigest             string                `json:"imageDigest,omitempty"`
+	UpstreamFixtureImage    string                `json:"upstreamFixtureImage,omitempty"`
 	ValuesFile              string                `json:"valuesFile,omitempty"`
 	StartedAt               time.Time             `json:"startedAt"`
 	FinishedAt              *time.Time            `json:"finishedAt,omitempty"`

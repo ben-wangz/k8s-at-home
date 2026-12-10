@@ -2,6 +2,7 @@
   "id": "quota-convergence",
   "description": "Verify cached platform solidification with fully occupied covering reservations.",
   "dependsOn": ["installation"],
+  "requires": ["upstream-fixture-image", "legacy-fixture-build"],
   "timeoutSeconds": 1200,
   "preconditions": ["The isolated Backend uses its default two ordinary background slots."],
   "assertions": ["A cached config and layer converge to an anchored platform manifest within 120 seconds of session association with at least 100 unrelated task records."],

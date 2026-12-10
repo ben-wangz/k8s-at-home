@@ -11,7 +11,7 @@ import (
 	"github.com/ben-wangz/registry-hub-tests/internal/testkit"
 )
 
-func podmanPullFailureDiagnostics(ctx context.Context, environment testkit.CaseContext, registry *support.RegistryClient, repository string, manifest support.Manifest, since time.Time, pullErr error) map[string]any {
+func skopeoPullFailureDiagnostics(ctx context.Context, environment testkit.CaseContext, registry *support.RegistryClient, repository string, manifest support.Manifest, since time.Time, pullErr error) map[string]any {
 	descriptors := make([]support.Descriptor, 0, len(manifest.Layers)+1)
 	if manifest.Config != nil {
 		descriptors = append(descriptors, *manifest.Config)

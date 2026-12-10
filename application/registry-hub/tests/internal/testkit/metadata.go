@@ -41,6 +41,9 @@ func LoadDefinitionFile(files fs.FS, filename, implementationID string) (Definit
 		!hasText(definition.Preconditions) || !hasText(definition.Assertions) || !hasText(definition.Outputs) || !hasText(definition.Requirements) {
 		return Definition{}, nil, fmt.Errorf("case %q must declare its description, timeout, preconditions, assertions, outputs, and requirement coverage", definition.ID)
 	}
+	if err := ValidateCapabilities(definition.Requires); err != nil {
+		return Definition{}, nil, fmt.Errorf("case %q: %w", definition.ID, err)
+	}
 	return definition, raw, nil
 }
 
@@ -65,6 +68,9 @@ func ValidateCases(cases []Case) (map[string]Case, error) {
 		}
 		if _, exists := indexed[id]; exists {
 			return nil, fmt.Errorf("duplicate case ID %q", id)
+		}
+		if err := ValidateCapabilities(item.Definition.Requires); err != nil {
+			return nil, fmt.Errorf("case %q: %w", id, err)
 		}
 		indexed[id] = item
 	}

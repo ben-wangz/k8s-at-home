@@ -1,11 +1,12 @@
 {
   "id": "podman-upstream-pull",
-  "description": "Verify Podman can pull a pinned multi-platform image from the NJU GHCR mirror by tag, index digest, and platform manifest digest.",
+  "description": "Verify Skopeo can pull a pinned multi-platform image from the NJU GHCR mirror by tag, index digest, and platform manifest digest.",
   "dependsOn": ["installation"],
   "runAfter": ["restart-reuse", "upstream-resume"],
+  "requires": ["container-client"],
   "timeoutSeconds": 300,
   "preconditions": ["The minimal feature configuration is deployed and the installation case has passed."],
-  "assertions": ["Podman pulls the image by tag, root index digest, and linux/amd64 platform manifest digest through the client Service.", "Podman rejects a controlled blob whose bytes do not match its advertised digest."],
+  "assertions": ["Skopeo pulls the image by tag, root index digest, and linux/amd64 platform manifest digest through the client Service.", "Skopeo rejects a controlled blob whose bytes do not match its advertised digest."],
   "checks": [
     {"id": "podman-upstream-pull.tag", "description": "Pull the upstream image by tag."},
     {"id": "podman-upstream-pull.index-digest", "description": "Pull the upstream image by root index digest."},

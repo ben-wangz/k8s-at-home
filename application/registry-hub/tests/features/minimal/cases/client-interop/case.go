@@ -6,7 +6,9 @@ import (
 	"embed"
 	"fmt"
 	"github.com/ben-wangz/registry-hub-tests/features/minimal/cases/support"
+	"github.com/ben-wangz/registry-hub-tests/internal/ociexec"
 	"github.com/ben-wangz/registry-hub-tests/internal/testkit"
+	"github.com/ben-wangz/registry-hub-tests/internal/testpod"
 	"net/http"
 	"net/url"
 	"os"
@@ -27,39 +29,34 @@ func New() (testkit.Case, error) {
 }
 
 func Run(ctx context.Context, environment testkit.CaseContext) error {
-	podmanRoot, err := os.MkdirTemp("", "rhi-")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(podmanRoot)
-	storageRoot := filepath.Join(podmanRoot, "s")
-	runRoot := filepath.Join(podmanRoot, "r")
-
 	rootfsArchive, err := imageRootfsArchive(environment.RunID)
 	if err != nil {
 		return err
 	}
-	archivePath := filepath.Join(environment.OutputDir, "client-image-rootfs.tar")
-	if err := os.WriteFile(archivePath, rootfsArchive, 0600); err != nil {
+	localImage := "localhost/registry-hub-interop:" + environment.RunID
+	imageArchive, err := ociexec.DockerArchive(rootfsArchive, localImage)
+	if err != nil {
+		return err
+	}
+	archivePath := filepath.Join(environment.OutputDir, "client-image.tar")
+	if err := os.WriteFile(archivePath, imageArchive, 0600); err != nil {
 		return err
 	}
 	defer os.Remove(archivePath)
 
-	localImage := "localhost/registry-hub-interop:" + environment.RunID
-	if _, err := podman(ctx, storageRoot, runRoot, "import", archivePath, localImage); err != nil {
-		return fmt.Errorf("import Podman interoperability fixture: %w", err)
-	}
 	registryURL, err := url.Parse(environment.ClientURL)
 	if err != nil || registryURL.Scheme != "http" || registryURL.Host == "" {
 		return fmt.Errorf("client Registry Service URL is invalid")
 	}
 	repositoryRoot := support.LocalRepository("client-interop", environment.RunID)
 	remoteImage := registryURL.Host + "/" + repositoryRoot + ":" + environment.RunID
-	if _, err := podman(ctx, storageRoot, runRoot, "push", "--tls-verify=false", localImage, "docker://"+remoteImage); err != nil {
-		return fmt.Errorf("push Podman interoperability fixture: %w", err)
+	executor := ociexec.Executor{Cluster: testpod.Cluster{Env: environment}}
+	if err := executor.PushArchive(ctx, archivePath, remoteImage); err != nil {
+		return fmt.Errorf("push Skopeo interoperability fixture: %w", err)
 	}
-	if _, err := podman(ctx, storageRoot, runRoot, "pull", "--tls-verify=false", "docker://"+remoteImage); err != nil {
-		return fmt.Errorf("pull Podman interoperability fixture: %w", err)
+	pulledManifest, err := executor.Pull(ctx, remoteImage)
+	if err != nil {
+		return fmt.Errorf("pull Skopeo interoperability fixture: %w", err)
 	}
 	registry := support.NewRegistryClient(environment)
 	manifestResponse, err := registry.Request(ctx, http.MethodGet, registry.Endpoint(repositoryRoot, "/manifests/"+environment.RunID), nil, map[string]string{
@@ -70,7 +67,7 @@ func Run(ctx context.Context, environment testkit.CaseContext) error {
 	}
 	if manifestResponse.StatusCode != http.StatusOK {
 		manifestResponse.Body.Close()
-		return fmt.Errorf("Podman-pushed manifest returned %s", manifestResponse.Status)
+		return fmt.Errorf("Skopeo-pushed manifest returned %s", manifestResponse.Status)
 	}
 	manifest, err := testkit.ReadBody(manifestResponse, 4<<20)
 	if err != nil {
@@ -78,7 +75,11 @@ func Run(ctx context.Context, environment testkit.CaseContext) error {
 	}
 	manifestDigest := support.Digest(manifest)
 	if actual := manifestResponse.Header.Get("Docker-Content-Digest"); actual != manifestDigest {
-		return fmt.Errorf("Podman-pushed manifest digest %q does not match body %q", actual, manifestDigest)
+		return fmt.Errorf("Skopeo-pushed manifest digest %q does not match body %q", actual, manifestDigest)
+	}
+
+	if !bytes.Equal(manifest, pulledManifest) {
+		return fmt.Errorf("copied manifest differs from the pushed Registry manifest")
 	}
 
 	chartDir := filepath.Join(environment.OutputDir, "helm-chart")
@@ -125,12 +126,12 @@ func Run(ctx context.Context, environment testkit.CaseContext) error {
 		return err
 	}
 	details := map[string]any{
-		"podmanImage":           localImage,
+		"skopeoImage":           localImage,
 		"registryRepository":    repositoryRoot,
 		"manifestDigest":        manifestDigest,
 		"helmRepository":        pullRepository,
 		"helmChartVersion":      "0.1.0",
-		"podmanStorageIsolated": true,
+		"skopeoStorageIsolated": true,
 	}
 	for key, value := range orasDetails {
 		details[key] = value

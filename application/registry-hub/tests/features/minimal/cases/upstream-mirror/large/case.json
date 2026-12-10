@@ -2,6 +2,7 @@
   "id": "large-layer-performance",
   "description": "Measure streaming large-layer cold/cache reads and protected platform anchoring.",
   "dependsOn": ["installation"],
+  "requires": ["upstream-fixture-image"],
   "timeoutSeconds": 7200,
   "preconditions": ["Run performance scenarios serially with identical resources and size order."],
   "assertions": ["64/256/1024 MiB client reads match their digests with no additional upstream GETs on cache or Distribution hits.", "Each platform anchors after releasing the controlled capacity blocker."],

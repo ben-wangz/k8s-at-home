@@ -2,6 +2,7 @@
   "id": "upstream-resume",
   "description": "Verify resumable upstream Blob downloads.",
   "dependsOn": ["upstream-mirror"],
+  "requires": ["container-client"],
   "timeoutSeconds": 1800,
   "preconditions": ["The upstream fixture and direct Registry Service endpoint are ready."],
   "assertions": ["Blob bytes are digest-verified and persisted progress is reused after interrupted transfers and Backend restarts."],
@@ -18,7 +19,7 @@
     {"id":"upstream-resume.concurrent-waiters","description":"Verify concurrent readers share one upstream transfer."},
     {"id":"upstream-resume.backend-restart","description":"Verify a restarted Backend resumes from persistent progress."},
     {"id":"upstream-resume.background-retry","description":"Verify a client blob read retries resumable upstream range requests after 503 responses."},
-    {"id":"upstream-resume.podman-pull","description":"Verify a real Podman pull completes through the Registry Service."}
+    {"id":"upstream-resume.podman-pull","description":"Verify a real Skopeo pull completes through the Registry Service."}
   ],
   "outputs": ["Per-check result and structured evidence including digest, byte count, Range offsets, transfer bytes, timeout settings, task ID, and restart result."],
   "requirements": ["docs/configuration.md", "docs/operations.md"]

@@ -34,10 +34,7 @@ func buildProxyImage(ctx context.Context, environment testkit.CaseContext, sourc
 	if err != nil {
 		return "", err
 	}
-	platform := strings.TrimSpace(os.Getenv("REGISTRY_HUB_TEST_PLATFORM"))
-	if platform == "" {
-		platform = "linux/amd64"
-	}
+	platform := proxyImagePlatform()
 	tag := proxyImageTag(sources, containerfile, platform)
 	directory, err := os.MkdirTemp(environment.StateDir, "fixture-image-")
 	if err != nil {
@@ -74,4 +71,12 @@ func buildProxyImage(ctx context.Context, environment testkit.CaseContext, sourc
 		return "", fmt.Errorf("invalid fixture image digest: %w", err)
 	}
 	return proxyRepository + "@" + value, nil
+}
+
+func proxyImagePlatform() string {
+	platform := strings.TrimSpace(os.Getenv("REGISTRY_HUB_TEST_PLATFORM"))
+	if platform == "" {
+		platform = "linux/amd64"
+	}
+	return platform
 }
