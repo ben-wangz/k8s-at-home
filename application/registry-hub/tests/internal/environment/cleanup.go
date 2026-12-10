@@ -96,10 +96,21 @@ func (environment Environment) destroyRelease(ctx context.Context, id, release s
 	if err != nil {
 		return nil, err
 	}
+	// GC Pods must release the Registry PVC before Helm can wait for its deletion.
+	for _, resource := range generated {
+		if resource.Kind == "job" {
+			if err := deleteGeneratedObject(ctx, id, fullname, resource); err != nil {
+				return nil, err
+			}
+		}
+	}
 	if err := environment.Uninstall(ctx, release); err != nil {
 		return nil, err
 	}
 	for _, resource := range generated {
+		if resource.Kind == "job" {
+			continue
+		}
 		if err := deleteGeneratedObject(ctx, id, fullname, resource); err != nil {
 			return nil, err
 		}
