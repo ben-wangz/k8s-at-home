@@ -172,7 +172,7 @@ func (runtime *Runtime) Run(ctx context.Context, options RunOptions) error {
 	if err := runtime.Environment.UpdateRegistration(leaseContext, registration); err != nil {
 		return preserve(err, "failed")
 	}
-	failedCase, runErr := runtime.executeCases(leaseContext, leaseErrors, id, stateDir, contextPath, caseContext, caseIndex, plan, &report)
+	failedCase, runErr := runtime.executeCases(leaseContext, leaseErrors, stateDir, contextPath, caseContext, caseIndex, plan, &report, runCaseProcess)
 	if helpers {
 		cleanupErr := runtime.cleanupTestHelpers(ctx, caseContext, owner)
 		if cleanupErr != nil && runErr == nil {

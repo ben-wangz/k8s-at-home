@@ -32,6 +32,7 @@ func (e Executor) spec() map[string]any {
 	sleep := []string{"/bin/sh", "-c", "exec sleep 7200"}
 	return map[string]any{
 		"restartPolicy": "Never", "automountServiceAccountToken": false, "enableServiceLinks": false, "activeDeadlineSeconds": 7200,
+		"terminationGracePeriodSeconds": testpod.TerminationGraceSeconds,
 		"containers": []map[string]any{
 			{"name": "skopeo", "image": Image, "command": sleep, "volumeMounts": []map[string]any{work, {"name": "auth", "mountPath": "/auth", "readOnly": true}}},
 			{"name": "files", "image": testpod.BusyboxImage, "command": sleep, "volumeMounts": []map[string]any{work}},

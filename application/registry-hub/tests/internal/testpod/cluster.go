@@ -17,6 +17,7 @@ import (
 const BusyboxImage = "container-registry-mirror.internal.home.geekcity.tech:32443/docker.io/library/busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec"
 const fixtureLabel = "registry-hub-test-fixture"
 const helperLabel = "registry-hub.io/test-helper"
+const TerminationGraceSeconds = 5
 
 // Command returns separate streams even on failure. The error contains only the exit status.
 type Command func(context.Context, []byte, ...string) (testkit.CommandResult, error)

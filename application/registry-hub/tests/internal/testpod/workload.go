@@ -49,6 +49,7 @@ func (c Cluster) Run(ctx context.Context, name, image string, spec map[string]an
 	}
 	spec["restartPolicy"], spec["automountServiceAccountToken"], spec["enableServiceLinks"] = "Never", false, false
 	spec["activeDeadlineSeconds"] = 100
+	spec["terminationGracePeriodSeconds"] = TerminationGraceSeconds
 	data, err := json.Marshal(map[string]any{"apiVersion": "v1", "metadata": c.Metadata(name), "spec": spec})
 	if err != nil {
 		return exit, err

@@ -3,7 +3,7 @@
   "description": "Verify Skopeo can pull a pinned multi-platform image from the NJU GHCR mirror by tag, index digest, and platform manifest digest.",
   "dependsOn": ["installation"],
   "runAfter": ["restart-reuse", "upstream-resume"],
-  "requires": ["container-client"],
+  "requires": ["container-client", "upstream-fixture-image"],
   "timeoutSeconds": 1200,
   "preconditions": ["The minimal feature configuration is deployed and the installation case has passed."],
   "assertions": ["Skopeo pulls the image by tag, root index digest, and linux/amd64 platform manifest digest through the client Service.", "Skopeo rejects a controlled blob whose bytes do not match its advertised digest."],

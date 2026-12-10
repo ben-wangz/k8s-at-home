@@ -2,9 +2,11 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/ben-wangz/registry-hub-tests/internal/testkit"
@@ -40,10 +42,9 @@ func ExecuteCase(ctx context.Context, cases map[string]testkit.Case, id, context
 	finished := time.Now().UTC()
 	if err != nil {
 		result := testkit.CaseResultFile{
-			CaseID: id, Status: "failed", StartedAt: started, Finished: finished, Error: err.Error(),
+			CaseID: id, Status: childFailureStatus(caseContext, err), StartedAt: started, Finished: finished, Error: err.Error(),
 		}
-		_ = testkit.WriteJSONAtomic(filepath.Join(environment.OutputDir, "result.json"), result)
-		return err
+		return errors.Join(err, testkit.WriteJSONAtomic(filepath.Join(environment.OutputDir, "result.json"), result))
 	}
 	var result testkit.CaseResultFile
 	if err := testkit.ReadJSON(filepath.Join(environment.OutputDir, "result.json"), &result); err != nil {
@@ -53,6 +54,19 @@ func ExecuteCase(ctx context.Context, cases map[string]testkit.Case, id, context
 		return fmt.Errorf("case %s produced an invalid result status", id)
 	}
 	return nil
+}
+
+const caseBlockedEnvironment = "blocked-environment"
+
+func childFailureStatus(ctx context.Context, err error) string {
+	if ctx.Err() == nil {
+		for cause := err; cause != nil; cause = errors.Unwrap(cause) {
+			if strings.HasPrefix(cause.Error(), "environment:") {
+				return caseBlockedEnvironment
+			}
+		}
+	}
+	return "failed"
 }
 
 func containsCaseID(caseIDs []string, expected string) bool {

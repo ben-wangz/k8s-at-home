@@ -50,6 +50,9 @@ func TestExecutorCopiesAndPreservesFailureEvidence(t *testing.T) {
 					t.Fatal("expected immutable auth file Secret")
 				}
 			} else {
+				if testkit.Map(object["spec"])["terminationGracePeriodSeconds"] != float64(5) {
+					t.Fatal("expected a five-second OCI helper termination grace")
+				}
 				pod = input
 			}
 		case strings.HasPrefix(joined, "wait --for=condition=Ready"):

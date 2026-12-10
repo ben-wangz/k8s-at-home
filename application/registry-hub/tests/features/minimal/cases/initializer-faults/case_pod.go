@@ -23,18 +23,8 @@ func runScenario(ctx context.Context, env testkit.CaseContext, ip net.IP, prefli
 	defer api.Close()
 	cluster := testpod.Cluster{Env: env}
 	if preflight {
-		id, err := testkit.GenerateRunID()
-		if err != nil {
+		if err := checkCallback(ctx, cluster, ip, api.Port); err != nil {
 			return nil, err
-		}
-		probeCtx, cancel := context.WithTimeout(ctx, 75*time.Second)
-		endpoint := "https://" + net.JoinHostPort(ip.String(), strconv.Itoa(api.Port)) + "/healthz"
-		exit, err := cluster.Run(probeCtx, env.Release+"-external-init-"+id, testpod.BusyboxImage, map[string]any{
-			"containers": []map[string]any{{"name": "callback", "image": testpod.BusyboxImage, "command": []string{"/bin/busybox", "wget", "-T", "8", "--no-check-certificate", "-O", "/dev/null", endpoint}}},
-		})
-		cancel()
-		if err != nil || exit.Code != 0 {
-			return nil, fmt.Errorf("environment: develop Pod could not reach mock API at %s (exit %d): %w", endpoint, exit.Code, errors.Join(err, errors.New(exit.Logs)))
 		}
 	}
 	id, err := testkit.GenerateRunID()

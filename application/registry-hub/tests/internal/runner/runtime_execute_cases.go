@@ -4,16 +4,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/ben-wangz/registry-hub-tests/internal/environment"
-	"github.com/ben-wangz/registry-hub-tests/internal/testkit"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"time"
+
+	"github.com/ben-wangz/registry-hub-tests/internal/environment"
+	"github.com/ben-wangz/registry-hub-tests/internal/testkit"
 )
 
-func (runtime *Runtime) executeCases(ctx context.Context, leaseErrors <-chan error, id, stateDir, contextPath string, shared testkit.CaseContext, cases map[string]testkit.Case, plan Plan, report *testkit.RunRecord) (string, error) {
+func (runtime *Runtime) executeCases(ctx context.Context, leaseErrors <-chan error, stateDir, contextPath string, shared testkit.CaseContext, cases map[string]testkit.Case, plan Plan, report *testkit.RunRecord, runCase func(context.Context, testkit.Case, testkit.CaseContext, string, string) error) (string, error) {
 	outputs := make(map[string]testkit.CaseResultFile, len(plan.Order))
+	var blockedErrors []error
 	for _, caseID := range plan.Order {
 		item := cases[caseID]
 		started := time.Now().UTC()
@@ -38,6 +40,17 @@ func (runtime *Runtime) executeCases(ctx context.Context, leaseErrors <-chan err
 		}
 		if err := checkLease(ctx, leaseErrors); err != nil {
 			return failCurrent(err)
+		}
+		if dependency := environmentBlockedDependency(item, report.Cases); dependency != "" {
+			result.Status = "blocked"
+			result.Error = fmt.Sprintf("dependency %s did not pass", dependency)
+			result.FinishedAt = time.Now().UTC()
+			result.Duration = result.FinishedAt.Sub(started)
+			report.Cases[caseID] = result
+			if err := saveRecord(stateDir, *report); err != nil {
+				return caseID, errors.Join(errors.Join(blockedErrors...), err)
+			}
+			continue
 		}
 		if err := saveRecord(stateDir, *report); err != nil {
 			return caseID, err
@@ -71,17 +84,9 @@ func (runtime *Runtime) executeCases(ctx context.Context, leaseErrors <-chan err
 			return failCurrent(err)
 		}
 		logPath := filepath.Join(outputDir, "case.log")
-		err = runCaseProcess(ctx, item, caseContext, contextPath, logPath)
-		var caseOutput testkit.CaseResultFile
-		if err == nil {
-			if outputErr := testkit.ReadJSON(filepath.Join(outputDir, "result.json"), &caseOutput); outputErr != nil {
-				err = fmt.Errorf("read case %s structured result: %w", caseID, outputErr)
-			} else if caseOutput.CaseID != caseID || caseOutput.Status != "passed" {
-				err = fmt.Errorf("case %s produced an invalid structured result", caseID)
-			} else if checkErr := testkit.ValidateCheckResults(item.Definition, caseOutput.Checks); checkErr != nil {
-				err = fmt.Errorf("case %s produced invalid check results: %w", caseID, checkErr)
-			}
-		}
+		outputPath := filepath.Join(outputDir, "result.json")
+		processErr := runCase(ctx, item, caseContext, contextPath, logPath)
+		caseOutput, err := readCaseOutput(item.Definition, outputPath, processErr)
 		if err == nil && caseID == "installation" {
 			storageClass, ok := caseOutput.Details["defaultStorageClass"].(string)
 			if !ok {
@@ -93,33 +98,76 @@ func (runtime *Runtime) executeCases(ctx context.Context, leaseErrors <-chan err
 		finished := time.Now().UTC()
 		result = testkit.CaseResult{
 			Status: "passed", StartedAt: started, FinishedAt: finished, Duration: finished.Sub(started),
-			LogFile: logPath, OutputFile: filepath.Join(outputDir, "result.json"),
+			LogFile: logPath, OutputFile: outputPath,
 			Requirements: append([]string(nil), item.Definition.Requirements...),
 		}
 		if err != nil {
-			err = errors.Join(err, checkLease(ctx, leaseErrors))
+			leaseErr := checkLease(ctx, leaseErrors)
+			err = errors.Join(err, leaseErr)
 			result.Status = "failed"
 			result.Error = err.Error()
-			if errors.Is(err, context.DeadlineExceeded) {
+			switch {
+			case errors.Is(err, context.DeadlineExceeded):
 				result.Status = "timeout"
+			case caseOutput.Status == caseBlockedEnvironment && leaseErr == nil && !errors.Is(err, context.Canceled):
+				result.Status = caseBlockedEnvironment
+				result.Error = caseOutput.Error
 			}
 		}
 		report.Cases[caseID] = result
-		if err != nil {
-			_ = testkit.WriteJSONAtomic(result.OutputFile, testkit.CaseResultFile{
-				CaseID: caseID, Status: result.Status, StartedAt: started, Finished: finished, Error: err.Error(),
+		if err != nil && result.Status != caseBlockedEnvironment {
+			_ = testkit.WriteJSONAtomic(outputPath, testkit.CaseResultFile{
+				CaseID: caseID, Status: result.Status, StartedAt: started, Finished: finished, Error: result.Error,
 			})
 		}
-		if saveErr := saveRecord(stateDir, *report); saveErr != nil && err == nil {
-			return caseID, saveErr
+		if saveErr := saveRecord(stateDir, *report); saveErr != nil {
+			return caseID, errors.Join(errors.Join(blockedErrors...), err, saveErr)
 		}
 		if err != nil {
-			return caseID, fmt.Errorf("case %s %s: %w", caseID, result.Status, err)
+			caseErr := fmt.Errorf("case %s %s: %w", caseID, result.Status, err)
+			if result.Status != caseBlockedEnvironment {
+				return caseID, errors.Join(errors.Join(blockedErrors...), caseErr)
+			}
+			blockedErrors = append(blockedErrors, caseErr)
+			fmt.Printf("BLOCKED-ENVIRONMENT %s (%s)\n", caseID, result.Duration.Round(time.Millisecond))
+			continue
 		}
 		outputs[caseID] = caseOutput
 		fmt.Printf("PASS %s (%s)\n", caseID, result.Duration.Round(time.Millisecond))
 	}
-	return "", nil
+	return "", errors.Join(blockedErrors...)
+}
+
+func environmentBlockedDependency(item testkit.Case, results map[string]testkit.CaseResult) string {
+	for _, dependency := range item.Definition.DependsOn {
+		switch results[dependency].Status {
+		case caseBlockedEnvironment, "blocked":
+			return dependency
+		}
+	}
+	return ""
+}
+
+func readCaseOutput(definition testkit.Definition, path string, processErr error) (testkit.CaseResultFile, error) {
+	var output testkit.CaseResultFile
+	readErr := testkit.ReadJSON(path, &output)
+	if processErr != nil {
+		if readErr == nil && output.CaseID == definition.ID && output.Error != "" &&
+			(output.Status == "failed" || output.Status == caseBlockedEnvironment) {
+			return output, errors.Join(processErr, errors.New(output.Error))
+		}
+		return testkit.CaseResultFile{}, processErr
+	}
+	if readErr != nil {
+		return testkit.CaseResultFile{}, fmt.Errorf("read case %s structured result: %w", definition.ID, readErr)
+	}
+	if output.CaseID != definition.ID || output.Status != "passed" {
+		return testkit.CaseResultFile{}, fmt.Errorf("case %s produced an invalid structured result", definition.ID)
+	}
+	if err := testkit.ValidateCheckResults(definition, output.Checks); err != nil {
+		return testkit.CaseResultFile{}, fmt.Errorf("case %s produced invalid check results: %w", definition.ID, err)
+	}
+	return output, nil
 }
 
 func runCaseProcess(ctx context.Context, item testkit.Case, environment testkit.CaseContext, contextPath, logPath string) error {
@@ -148,8 +196,8 @@ func runCaseProcess(ctx context.Context, item testkit.Case, environment testkit.
 	err = command.Run()
 	closeErr := logFile.Close()
 	if err != nil {
-		if errors.Is(caseContext.Err(), context.DeadlineExceeded) {
-			return context.DeadlineExceeded
+		if cause := caseContext.Err(); cause != nil {
+			return cause
 		}
 		return err
 	}

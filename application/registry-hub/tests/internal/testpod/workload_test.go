@@ -33,7 +33,7 @@ func TestRunCapturesTerminatedPodAndDeletesOwnedHelper(t *testing.T) {
 				t.Fatal("unowned Pod")
 			}
 			spec := testkit.Map(overrides["spec"])
-			if spec["restartPolicy"] != "Never" || spec["automountServiceAccountToken"] != false {
+			if spec["restartPolicy"] != "Never" || spec["automountServiceAccountToken"] != false || spec["terminationGracePeriodSeconds"] != float64(5) {
 				t.Fatal(spec)
 			}
 		case "get":

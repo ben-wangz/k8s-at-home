@@ -24,6 +24,7 @@ func TestScenarioRequirementsFollowCaseMetadata(t *testing.T) {
 		client, callback, fixture, legacy bool
 	}{
 		{scenario: "feature-minimal", id: "upstream-resume", client: true, fixture: true},
+		{scenario: "feature-minimal", id: "podman-upstream-pull", client: true, fixture: true},
 		{scenario: "feature-minimal", id: "initializer-faults", callback: true},
 		{scenario: "feature-minimal", id: "upstream-mirror", fixture: true},
 		{scenario: "feature-state-postgres", id: "upstream-persistence-fixture", fixture: true},
