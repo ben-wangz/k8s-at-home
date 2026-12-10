@@ -15,26 +15,11 @@ import (
 )
 
 func CallbackIP() (net.IP, error) {
-	addresses, err := net.InterfaceAddrs()
-	if err != nil {
-		return nil, err
+	ip := net.ParseIP(strings.TrimSpace(os.Getenv("CASE_RUNNER_POD_IP")))
+	if ip.To4() == nil || !ip.IsGlobalUnicast() {
+		return nil, fmt.Errorf("environment: CASE_RUNNER_POD_IP must be the runner Pod IPv4 address from the downward API")
 	}
-	override := strings.TrimSpace(os.Getenv("REGISTRY_HUB_TEST_CALLBACK_IP"))
-	var choices []net.IP
-	for _, address := range addresses {
-		ip, _, err := net.ParseCIDR(address.String())
-		if err != nil || ip.To4() == nil || !ip.IsGlobalUnicast() {
-			continue
-		}
-		if override == ip.String() {
-			return ip, nil
-		}
-		choices = append(choices, ip)
-	}
-	if override == "" && len(choices) == 1 {
-		return choices[0], nil
-	}
-	return nil, fmt.Errorf("environment: cannot determine the runner Pod IPv4 address; set REGISTRY_HUB_TEST_CALLBACK_IP to its local IPv4 address")
+	return ip.To4(), nil
 }
 
 type Exit struct {

@@ -38,6 +38,7 @@ type Case struct {
 }
 
 type CaseContext struct {
+	StateFixtureImage    string                    `json:"stateFixtureImage,omitempty"`
 	RunID                string                    `json:"runId"`
 	ScenarioID           string                    `json:"scenarioId"`
 	CaseID               string                    `json:"caseId"`
@@ -59,6 +60,7 @@ type CaseContext struct {
 }
 
 type RunRecord struct {
+	RunnerImageDigest       string                `json:"runnerImageDigest,omitempty"`
 	ID                      string                `json:"id"`
 	ScenarioID              string                `json:"scenarioId"`
 	Namespace               string                `json:"namespace"`

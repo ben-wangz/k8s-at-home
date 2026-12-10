@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -191,8 +192,8 @@ func runCaseProcess(ctx context.Context, item testkit.Case, environment testkit.
 	if err != nil {
 		return err
 	}
-	command.Stdout = logFile
-	command.Stderr = logFile
+	command.Stdout = io.MultiWriter(logFile, os.Stdout)
+	command.Stderr = io.MultiWriter(logFile, os.Stderr)
 	err = command.Run()
 	closeErr := logFile.Close()
 	if err != nil {
