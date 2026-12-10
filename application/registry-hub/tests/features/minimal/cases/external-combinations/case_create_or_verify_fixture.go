@@ -5,11 +5,12 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"github.com/ben-wangz/registry-hub-tests/features/minimal/cases/support"
-	"github.com/ben-wangz/registry-hub-tests/internal/testkit"
 	"os"
 	"path/filepath"
 	"reflect"
+
+	"github.com/ben-wangz/registry-hub-tests/features/minimal/cases/support"
+	"github.com/ben-wangz/registry-hub-tests/internal/testkit"
 )
 
 func createOrVerifyFixture(ctx context.Context, environment testkit.CaseContext, manifestDir, name string, expected map[string][]byte) (testkit.Object, error) {
@@ -124,18 +125,21 @@ func upgrade(ctx context.Context, environment testkit.CaseContext, label string,
 	} else {
 		valuesPath = ""
 	}
+	if _, err := testkit.Command(ctx, "helm", resetValuesUpgradeArgs(environment, valuesPath)...); err != nil {
+		return fmt.Errorf("Helm upgrade for configuration mode %s failed: %w", label, err)
+	}
+	return nil
+}
+
+func resetValuesUpgradeArgs(environment testkit.CaseContext, valuesPath string) []string {
 	arguments := []string{
 		"upgrade", environment.Release, environment.ChartDir, "--namespace", environment.Namespace,
-		"--reset-values", "--values", environment.BaseValues, "--values", filepath.Join(environment.StateDir, "environment-values.yaml"),
+		"--reset-values", "--values", environment.BaseValues, "--values", environment.ValuesFile,
 	}
 	if valuesPath != "" {
 		arguments = append(arguments, "--values", valuesPath)
 	}
-	arguments = append(arguments, "--wait", "--wait-for-jobs", "--timeout=5m")
-	if _, err := testkit.Command(ctx, "helm", arguments...); err != nil {
-		return fmt.Errorf("Helm upgrade for configuration mode %s failed: %w", label, err)
-	}
-	return nil
+	return append(arguments, "--wait", "--wait-for-jobs", "--timeout=5m")
 }
 
 func upgradeWithReuseValues(ctx context.Context, environment testkit.CaseContext) error {
