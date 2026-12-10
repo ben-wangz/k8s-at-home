@@ -29,6 +29,8 @@ spec:
               value: "${BUILD_COMMIT}"
             - name: OUTPUT_IMAGE
               value: "${BUILD_IMAGE}"
+            - name: GOPROXY
+              value: ${BUILD_GO_PROXY}
           command: [sh, -euc]
           args:
             - |
@@ -37,6 +39,7 @@ spec:
               buildctl-daemonless.sh build --frontend dockerfile.v0 \
                 --local context=/tmp/source --local dockerfile=/tmp/source/application/registry-hub/tests/runner \
                 --opt filename=Containerfile --opt build-arg:REPO_COMMIT="$REPO_COMMIT" \
+                --opt "build-arg:GOPROXY=$GOPROXY" \
                 --output "type=image,name=$OUTPUT_IMAGE,push=true,oci-mediatypes=true,annotation.org.opencontainers.image.revision=$REPO_COMMIT" \
                 --metadata-file /tmp/image.json
               tee /dev/termination-log < /tmp/image.json

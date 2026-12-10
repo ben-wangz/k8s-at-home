@@ -14,13 +14,14 @@ test -d "$repository_chart"
 git -C "$repo" archive "$commit" "$app/tests" "$app/chart" "$app/container/Containerfile" > "$staging/source.tar"
 tar -rf "$staging/source.tar" -C "$repo" "$app/chart/charts"
 gzip "$staging/source.tar"
-python3 - "$runner_dir/build-job.yaml" "$staging/job.yaml" "$name" "$commit" "$image" <<'PY'
+python3 - "$runner_dir/build-job.yaml" "$staging/job.yaml" "$name" "$commit" "$image" "${GOPROXY:-https://goproxy.cn,direct}" <<'PY'
+import json
 from pathlib import Path
 import sys
 
-source, output, name, commit, image = sys.argv[1:]
+source, output, name, commit, image, proxy = sys.argv[1:]
 text = Path(source).read_text()
-for key, value in dict(BUILD_NAME=name, BUILD_COMMIT=commit, BUILD_IMAGE=image).items():
+for key, value in dict(BUILD_NAME=name, BUILD_COMMIT=commit, BUILD_IMAGE=image, BUILD_GO_PROXY=json.dumps(proxy)).items():
     text = text.replace('${' + key + '}', value)
 Path(output).write_text(text)
 PY

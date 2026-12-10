@@ -4,7 +4,7 @@ Run acceptance cases exclusively in `develop`. Dispatch prepares Helm releases, 
 
 ## Images and permissions
 
-From this directory, submit `./runner/build.sh HEAD` to build the runner from the selected commit. The Job publishes `registry-hub/case-runner:dev-<commit-prefix>` in the internal registry. Prestage the pinned Chart dependencies in `../chart/charts/` before submitting. The Job reports the published digest in `containerimage.digest` in its termination message. Confirm the manifest's `org.opencontainers.image.revision` annotation and use the published reference with `@sha256:`. Apply `runner/rbac.yaml` in `develop` once for the runner identity.
+From this directory, submit `./runner/build.sh HEAD` to build the runner from the selected commit. The Job publishes `registry-hub/case-runner:dev-<commit-prefix>` in the internal registry. Prestage the pinned Chart dependencies in `../chart/charts/` before submitting. The Job uses `https://goproxy.cn` for public Go modules by default and verifies the recorded module checksums. Set `GOPROXY` when submitting if the cluster uses another module proxy. The Job reports the published digest in `containerimage.digest` in its termination message. Confirm the manifest's `org.opencontainers.image.revision` annotation and use the published reference with `@sha256:`. Apply `runner/rbac.yaml` in `develop` once for the runner identity.
 
 ## Dispatch
 
