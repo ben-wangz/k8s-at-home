@@ -1,5 +1,6 @@
 ARG GO_IMAGE=container-registry-mirror.internal.home.geekcity.tech:32443/docker.io/library/golang@sha256:7092ef53ed1c692a612acc4547cd4f7779deff8936f5e12bd0da12e61fc06b95
 ARG RUNTIME_IMAGE=container-registry-mirror.internal.home.geekcity.tech:32443/docker.io/library/alpine@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2
+ARG CURL_IMAGE=container-registry-mirror.internal.home.geekcity.tech:32443/docker.io/curlimages/curl@sha256:7c12af72ceb38b7432ab85e1a265cff6ae58e06f95539d539b654f2cfa64bb13
 # kubectl v1.37.3, matching the develop client version.
 ARG KUBECTL_IMAGE=container-registry-mirror.internal.home.geekcity.tech:32443/registry.k8s.io/kubectl@sha256:82f06779a0dcd86225ffdb96c005418b9716093a39907a5ecf686d7a22e6b788
 FROM ${KUBECTL_IMAGE} AS kubectl
@@ -12,22 +13,22 @@ RUN GOPROXY="$GOPROXY" go mod download && go mod verify
 COPY application/registry-hub/tests/ .
 RUN CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" go build -trimpath -o /out/case-runner ./runner
 
-FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS tools
+FROM --platform=$BUILDPLATFORM ${CURL_IMAGE} AS tools
 ARG TARGETARCH
 # Helm pinned 2026-12-10.
 ARG HELM_VERSION=v3.17.3
-RUN set -eu; mkdir -p /out; cd /tmp; \
+RUN set -eu; cd /tmp; \
     tarball="helm-${HELM_VERSION}-linux-${TARGETARCH}.tar.gz"; \
     curl -fsSL --connect-timeout 10 --max-time 60 --retry 2 -O "https://get.helm.sh/${tarball}"; \
     checksum="$(curl -fsSL --connect-timeout 10 --max-time 60 --retry 2 "https://get.helm.sh/${tarball}.sha256sum")"; \
     printf '%s  %s\n' "${checksum%% *}" "$tarball" | sha256sum -c -; \
-    tar -xzf "$tarball"; mv "linux-${TARGETARCH}/helm" /out/helm
+    tar -xzf "$tarball"; mv "linux-${TARGETARCH}/helm" /tmp/helm
 
 FROM ${RUNTIME_IMAGE}
 ARG REPO_COMMIT
 LABEL org.opencontainers.image.revision=$REPO_COMMIT
 COPY --from=tools /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
-COPY --from=tools /out/helm /usr/local/bin/helm
+COPY --from=tools /tmp/helm /usr/local/bin/helm
 COPY --from=kubectl /bin/kubectl /usr/local/bin/kubectl
 COPY --from=build /out/case-runner /usr/local/bin/
 COPY application/registry-hub/chart /suite/application/registry-hub/chart
