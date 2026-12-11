@@ -13,10 +13,14 @@ import (
 	"github.com/ben-wangz/registry-hub-tests/internal/testkit"
 )
 
-func stepZero(ctx context.Context, current string) error {
+const cleanupTimeout = 12 * time.Minute
+
+func stepZero(ctx context.Context, current string, timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	markers, err := listObjects(ctx, "configmaps", handoff.RoleLabel+"="+roundRole)
 	if err != nil {
-		return err
+		return fmt.Errorf("step-0 list round markers: %w", err)
 	}
 	for _, marker := range markers {
 		id := testkit.ObjectString(marker, "metadata", "labels", handoff.RoundLabel)
@@ -29,8 +33,6 @@ func stepZero(ctx context.Context, current string) error {
 	}
 	return nil
 }
-
-const cleanupTimeout = 12 * time.Minute
 
 func cleanupRun(ctx context.Context, id string) error {
 	ctx, cancel := context.WithTimeout(ctx, cleanupTimeout)
@@ -93,8 +95,6 @@ func verifyRound(marker fields, id string) error {
 }
 
 func cleanRound(ctx context.Context, id string, marker fields) error {
-	ctx, cancel := context.WithTimeout(ctx, cleanupTimeout)
-	defer cancel()
 	if err := verifyRound(marker, id); err != nil {
 		return err
 	}

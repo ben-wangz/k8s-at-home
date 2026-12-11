@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	upstream "github.com/ben-wangz/registry-hub-tests/features/upstream-auth-transport"
 	"github.com/ben-wangz/registry-hub-tests/internal/fixtureimage"
@@ -15,7 +16,7 @@ import (
 	"github.com/ben-wangz/registry-hub-tests/internal/testkit"
 )
 
-func runRound(ctx context.Context, opt options) (code int, err error) {
+func runRound(ctx context.Context, opt options, stepZeroTimeout time.Duration) (code int, err error) {
 	runtime, err := resolveOptions(ctx, &opt)
 	if err != nil {
 		return 2, err
@@ -43,7 +44,7 @@ func runRound(ctx context.Context, opt options) (code int, err error) {
 			}
 		}
 	}()
-	if err := stepZero(ctx, opt.id); err != nil {
+	if err := stepZero(ctx, opt.id, stepZeroTimeout); err != nil {
 		return 2, err
 	}
 	for index, scenario := range opt.scenarios {

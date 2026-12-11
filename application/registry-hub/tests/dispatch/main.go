@@ -64,7 +64,7 @@ func command(ctx context.Context, args []string) (int, error) {
 	if args[0] == "env-prep" {
 		return outcome(prepareOnly(ctx, opt))
 	}
-	return runRound(ctx, opt)
+	return runRound(ctx, opt, cleanupTimeout)
 }
 
 func outcome(err error) (int, error) {

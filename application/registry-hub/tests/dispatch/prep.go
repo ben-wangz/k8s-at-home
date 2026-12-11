@@ -82,7 +82,7 @@ func prepareOnly(ctx context.Context, opt options) (err error) {
 			}
 		}
 	}()
-	if err := stepZero(ctx, opt.id); err != nil {
+	if err := stepZero(ctx, opt.id, cleanupTimeout); err != nil {
 		return err
 	}
 	if err := registerRun(ctx, opt.id, opt.id); err != nil {
