@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"github.com/ben-wangz/registry-hub-tests/features/minimal/cases/support"
 	"github.com/ben-wangz/registry-hub-tests/internal/testkit"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"sort"
@@ -225,7 +226,11 @@ func createProxyFixture(ctx context.Context, environment testkit.CaseContext, se
 }
 
 func FixtureSources() (map[string]string, error) {
-	entries, err := assets.ReadDir("fixture")
+	return fixtureSources(assets)
+}
+
+func fixtureSources(source fs.FS) (map[string]string, error) {
+	entries, err := fs.ReadDir(source, "fixture")
 	if err != nil {
 		return nil, err
 	}
@@ -235,7 +240,7 @@ func FixtureSources() (map[string]string, error) {
 			continue
 		}
 		path := "fixture/" + entry.Name()
-		content, err := assets.ReadFile(path)
+		content, err := fs.ReadFile(source, path)
 		if err != nil {
 			return nil, err
 		}

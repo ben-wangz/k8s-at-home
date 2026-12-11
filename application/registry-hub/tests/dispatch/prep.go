@@ -46,12 +46,12 @@ func resolveOptions(ctx context.Context, opt *options) (*runner.Runtime, error) 
 	if strings.TrimSpace(string(result.Stdout)) != opt.revision {
 		return nil, fmt.Errorf("runner revision must match the environment checkout")
 	}
-	result, err = testkit.Command(ctx, "git", "-C", opt.root, "status", "--porcelain", "--untracked-files=all", "--", "application/registry-hub/chart", "application/registry-hub/tests")
+	result, err = testkit.Command(ctx, "git", "-C", opt.root, "status", "--porcelain", "--untracked-files=all", "--", "application/registry-hub/chart", "application/registry-hub/tests", "application/registry-hub/src")
 	if err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(string(result.Stdout)) != "" {
-		return nil, fmt.Errorf("commit or remove pending chart and test changes before dispatching")
+		return nil, fmt.Errorf("commit or remove pending chart, test and source changes before dispatching")
 	}
 	registered, err := cases.Registry()
 	if err != nil {
@@ -68,7 +68,7 @@ func prepareOnly(ctx context.Context, opt options) (err error) {
 	if runtime == nil {
 		return fmt.Errorf("runner-smoke requires no environment preparation")
 	}
-	if _, _, err := runtime.DispatchPlan(opt.scenarios[0], opt.selected); err != nil {
+	if _, _, _, err := runtime.DispatchPlan(opt.scenarios[0], opt.selected); err != nil {
 		return err
 	}
 	if err := startRound(ctx, opt.id); err != nil {

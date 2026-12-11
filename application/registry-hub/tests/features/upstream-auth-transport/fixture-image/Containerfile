@@ -1,10 +1,13 @@
-ARG GO_IMAGE
-FROM ${GO_IMAGE} AS build
+ARG GO_IMAGE=container-registry-mirror.internal.home.geekcity.tech:32443/docker.io/library/golang@sha256:7092ef53ed1c692a612acc4547cd4f7779deff8936f5e12bd0da12e61fc06b95
+FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS build
+ARG TARGETOS TARGETARCH
 WORKDIR /fixture
 COPY *.go ./
-RUN --mount=type=cache,target=/root/.cache/go-build CGO_ENABLED=0 GO111MODULE=off go build -trimpath -ldflags='-s -w' -o /upstream-fixture .
+RUN --mount=type=cache,target=/root/.cache/go-build CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" GO111MODULE=off go build -trimpath -ldflags='-s -w' -o /upstream-fixture .
 
 FROM scratch
+ARG REPO_COMMIT
+LABEL org.opencontainers.image.revision=$REPO_COMMIT
 COPY --from=build /upstream-fixture /upstream-fixture
 USER 65532:65532
 ENTRYPOINT ["/upstream-fixture"]

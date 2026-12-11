@@ -6,6 +6,10 @@ import (
 	"fmt"
 	"time"
 
+	upstream "github.com/ben-wangz/registry-hub-tests/features/upstream-auth-transport"
+	"github.com/ben-wangz/registry-hub-tests/internal/fixtureimage"
+	"github.com/ben-wangz/registry-hub-tests/internal/statefixture"
+
 	"github.com/ben-wangz/registry-hub-tests/internal/environment"
 	"github.com/ben-wangz/registry-hub-tests/internal/handoff"
 	"github.com/ben-wangz/registry-hub-tests/internal/runner"
@@ -15,6 +19,9 @@ import (
 func runRound(ctx context.Context, opt options) (code int, err error) {
 	runtime, err := resolveOptions(ctx, &opt)
 	if err != nil {
+		return 2, err
+	}
+	if err := resolveFixtureImages(ctx, runtime, &opt); err != nil {
 		return 2, err
 	}
 	if opt.prepared {
@@ -86,14 +93,10 @@ func runScenario(ctx context.Context, runtime *runner.Runtime, opt options, id, 
 		if runtime == nil {
 			return handoff.Result{}, fmt.Errorf("missing scenario registry")
 		}
-		var requiresState bool
 		var err error
-		budget, requiresState, err = runtime.DispatchPlan(scenario, opt.selected)
+		budget, _, _, err = runtime.DispatchPlan(scenario, opt.selected)
 		if err != nil {
 			return handoff.Result{}, err
-		}
-		if requiresState && handoff.ImageDigest(opt.stateImage) == "" {
-			return handoff.Result{}, fmt.Errorf("environment: scenario %s requires --state-fixture-image pinned by SHA-256", scenario)
 		}
 		release, err = environment.ReleaseName(scenario, id)
 		if err != nil {
@@ -115,4 +118,40 @@ func runScenario(ctx context.Context, runtime *runner.Runtime, opt options, id, 
 	}
 	fmt.Printf("Pod %s for %s (run %s)\n", podName(id), scenario, id)
 	return awaitPod(ctx, opt, id, scenario, opt.revision, uid, budget)
+}
+
+func resolveFixtureImages(ctx context.Context, runtime *runner.Runtime, opt *options) error {
+	needsState, needsUpstream := opt.stateImage != "", opt.upstreamImage != ""
+	for _, scenario := range opt.scenarios {
+		if scenario == handoff.SmokeScenario {
+			continue
+		}
+		_, state, upstream, err := runtime.DispatchPlan(scenario, opt.selected)
+		if err != nil {
+			return err
+		}
+		needsState = needsState || state
+		needsUpstream = needsUpstream || upstream
+	}
+	if needsState {
+		current, err := statefixture.ResolveImage(ctx, opt.root)
+		if err != nil {
+			return err
+		}
+		opt.stateImage, err = fixtureimage.Match(opt.stateImage, current, statefixture.BuildScript)
+		if err != nil {
+			return err
+		}
+	}
+	if needsUpstream {
+		current, err := upstream.ResolveProxyImage(ctx, opt.root)
+		if err != nil {
+			return err
+		}
+		opt.upstreamImage, err = fixtureimage.Match(opt.upstreamImage, current, upstream.BuildScript)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }

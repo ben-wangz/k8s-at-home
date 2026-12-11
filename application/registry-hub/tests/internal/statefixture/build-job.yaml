@@ -1,0 +1,55 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ${BUILD_NAME}
+  namespace: develop
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 1800
+  ttlSecondsAfterFinished: 86400
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      containers:
+        - name: build
+          image: container-registry-mirror.internal.home.geekcity.tech:32443/docker.io/moby/buildkit@sha256:d2d84019c976ee62863bb5eb0c98c796a324cfbecb220d692119184382def15e
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: Unconfined
+            appArmorProfile:
+              type: Unconfined
+          env:
+            - name: BUILDKITD_FLAGS
+              value: --oci-worker-snapshotter=native --oci-worker-no-process-sandbox
+            - name: REPO_COMMIT
+              value: "${BUILD_COMMIT}"
+            - name: OUTPUT_IMAGE
+              value: "${BUILD_IMAGE}"
+            - name: GOPROXY
+              value: ${BUILD_GO_PROXY}
+            - name: TARGET_PLATFORM
+              value: "${BUILD_PLATFORM}"
+          command: [sh, -euc]
+          args:
+            - |
+              mkdir /tmp/source
+              tar -xzf /input/source.tar.gz -C /tmp/source
+              buildctl-daemonless.sh build --frontend dockerfile.v0 \
+                --local context=/tmp/source --local dockerfile=/tmp/source \
+                --opt "platform=$TARGET_PLATFORM" --opt filename=Containerfile --opt build-arg:REPO_COMMIT="$REPO_COMMIT" \
+                --opt "build-arg:GOPROXY=$GOPROXY" \
+                --output "type=image,name=$OUTPUT_IMAGE,push=true,oci-mediatypes=true,annotation.org.opencontainers.image.revision=$REPO_COMMIT" \
+                --metadata-file /tmp/image.json
+              tee /dev/termination-log < /tmp/image.json
+          volumeMounts:
+            - name: source
+              mountPath: /input
+              readOnly: true
+      volumes:
+        - name: source
+          configMap:
+            name: ${BUILD_NAME}

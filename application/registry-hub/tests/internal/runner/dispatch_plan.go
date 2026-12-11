@@ -11,16 +11,17 @@ import (
 	"github.com/ben-wangz/registry-hub-tests/internal/testkit"
 )
 
-func (runtime *Runtime) DispatchPlan(id string, selected []string) (budget int, needsStateFixture bool, err error) {
+func (runtime *Runtime) DispatchPlan(id string, selected []string) (budget int, needsStateFixture, needsUpstreamFixture bool, err error) {
 	plan, err := runtime.PlanScenario(id, selected)
 	if err != nil {
-		return 0, false, err
+		return 0, false, false, err
 	}
 	index, err := runtime.caseIndexForScenario(id)
 	if err != nil {
-		return 0, false, err
+		return 0, false, false, err
 	}
-	return Budget(plan, index), slices.Contains(plan.Requires, testkit.RequiresStateFixtureImage), nil
+	return Budget(plan, index), slices.Contains(plan.Requires, testkit.RequiresStateFixtureImage),
+		slices.Contains(plan.Requires, testkit.RequiresUpstreamFixture), nil
 }
 
 func (runtime *Runtime) PrepareValues(ctx context.Context, scenarioID, id, directory, reference string) (map[string]string, error) {

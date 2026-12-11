@@ -121,10 +121,5 @@ func parseOptions(action string, args []string) (options, error) {
 	if action == "run" && (handoff.ImageDigest(opt.image) == "" || opt.pullTimeout <= 0 || opt.pullTimeout > 15*time.Minute) {
 		return opt, fmt.Errorf("run requires --runner-image pinned by SHA-256 and --pull-timeout in (0, 15m]")
 	}
-	for _, fixture := range []string{opt.upstreamImage, opt.stateImage} {
-		if fixture != "" && handoff.ImageDigest(fixture) == "" {
-			return opt, fmt.Errorf("fixture image must be pinned by SHA-256")
-		}
-	}
 	return opt, nil
 }
