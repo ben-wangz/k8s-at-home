@@ -2,6 +2,15 @@
 
 Run acceptance cases exclusively in `develop`. Dispatch prepares Helm releases, submits Pods, and reads their termination messages. The runner Pod executes the cases and hosts any in-process mock API. Run pure Go unit tests locally with `go test ./...`.
 
+Run the product Go tests from the repository root after building the chart dependencies:
+
+```sh
+helm dependency build application/registry-hub/chart
+go -C application/registry-hub/src test -count=1 -timeout=15m ./...
+```
+
+CI gives the product suite 15 minutes per package. Filesystem-backed inventory and task tests perform durable writes and can take several minutes on shared storage.
+
 ## Images and permissions
 
 From this directory, submit `./runner/build.sh HEAD` to build the runner from the selected commit. The Job publishes `registry-hub/case-runner:dev-<commit-prefix>` in the internal registry. Prestage the pinned Chart dependencies in `../chart/charts/` before submitting. The Job uses `https://goproxy.cn` for public Go modules by default and verifies the recorded module checksums. Set `GOPROXY` when submitting if the cluster uses another module proxy. The Job reports the published digest in `containerimage.digest` in its termination message. Confirm the manifest's `org.opencontainers.image.revision` annotation and use the published reference with `@sha256:`. Apply `runner/rbac.yaml` in `develop` once for the runner identity.

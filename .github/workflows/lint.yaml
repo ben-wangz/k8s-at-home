@@ -108,7 +108,11 @@ jobs:
             module_dir="$GITHUB_WORKSPACE/$MODULE_DIR"
           fi
 
-          go -C "$module_dir" test ./...
+          test_flags=()
+          if [[ "$MODULE_DIR" == 'application/registry-hub/src' ]]; then
+            test_flags+=(-timeout=15m)
+          fi
+          go -C "$module_dir" test "${test_flags[@]}" ./...
 
           main_packages="$(go -C "$module_dir" list \
             -f '{{if eq .Name "main"}}{{.ImportPath}}{{end}}' ./...)"
