@@ -119,6 +119,14 @@ func installZotFixture(ctx context.Context, environment testkit.CaseContext) (fi
 		return zotFixture{}, fmt.Errorf("create Zot Registry Pod: %w", err)
 	}
 	if _, err := testkit.Command(ctx, "kubectl", "-n", environment.Namespace, "wait", "--for=condition=Ready", "pod/"+fixture.podName, "--timeout=180s"); err != nil {
+		inspect, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		pod, inspectErr := testkit.KubectlGet(inspect, environment.Namespace, "pod", fixture.podName)
+		if inspectErr == nil {
+			if reason, message := testkit.PodStartupBlock(pod, true); reason != "" {
+				return zotFixture{}, fmt.Errorf("environment: Zot Pod %s blocked by %s: %s: %w", fixture.podName, reason, message, err)
+			}
+		}
 		logs, _ := testkit.Command(ctx, "kubectl", "-n", environment.Namespace, "logs", fixture.podName, "--tail=80")
 		return zotFixture{}, fmt.Errorf("Zot Registry Pod did not become Ready: %w; logs: %s", err, string(logs.Stdout))
 	}

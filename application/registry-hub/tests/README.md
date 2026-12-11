@@ -15,7 +15,18 @@ go build -o /tmp/rh-dispatch ./dispatch
   --runner-image "$RUNNER" --image "$BACKEND"
 ```
 
-`RUNNER` and `BACKEND` are digest-pinned image references. The runner revision defaults to the checkout commit. Use `--case` repeatedly to select cases within a single scenario. The dispatcher includes their dependencies. The runner Pod resolves the published source-matched upstream fixture image; for a fixture with an explicitly approved digest, use `--upstream-fixture-image`. Quota convergence and history retention require a prebuilt `--state-fixture-image` from `internal/statefixture/Containerfile`.
+`RUNNER` and `BACKEND` are digest-pinned image references. The runner revision defaults to the checkout commit. Use `--case` repeatedly to select cases within a single scenario. The dispatcher includes their dependencies. Dispatch resolves source-matched fixture digests before creating a round. Use `--upstream-fixture-image` or `--state-fixture-image` to assert an expected digest. Dispatch verifies each supplied digest against the registry manifest for the current source and target platform. An unavailable or mismatched fixture blocks the run with exit `2` and prints its build command.
+
+Build the fixtures from a committed checkout with the `develop` context selected:
+
+```sh
+application/registry-hub/tests/features/upstream-auth-transport/fixture-image/build.sh
+application/registry-hub/tests/internal/statefixture/build.sh
+```
+
+The Jobs publish `source-<sha256>` tags. Set `REGISTRY_HUB_TEST_PLATFORM` consistently for building and dispatching (default `linux/amd64`). The state fixture build honors `GOPROXY`. Dispatch forwards non-empty `REGISTRY_HUB_TEST_ZOT_IMAGE`, `REGISTRY_HUB_TEST_PROBE_IMAGE`, `REGISTRY_HUB_TEST_PLATFORM`, `REGISTRY_HUB_TEST_REGISTRY_IMAGE_REPOSITORY`, and `REGISTRY_HUB_TEST_REGISTRY_IMAGE_DIGEST` to the runner Pod.
+
+Before starting the next scenario in a round, dispatch scales the passed scenario's Helm release Deployments and StatefulSets to zero, waits for their Pods to exit, and removes its active fixture helper Pods. The terminal runner Pod, prepared ConfigMap, PVCs, and Helm release stay until round cleanup. Failed and blocked scenarios retain their resources.
 
 Use `env-prep --id <run-id> --scenario <scenario> --image "$BACKEND"` to prepare the Helm release separately, then invoke `run --prepared --id <run-id>` with the same scenario and runner image. Use the compiled binary to observe all three exit codes. A round exits `0` if every selected scenario passes, `1` on an assertion failure, and `2` when environment blockers prevent a complete result. Independent scenarios continue after an environment block.
 

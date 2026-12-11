@@ -53,7 +53,7 @@ func runRound(ctx context.Context, opt options) (code int, err error) {
 	if err := stepZero(ctx, opt.id); err != nil {
 		return 2, err
 	}
-	for _, scenario := range opt.scenarios {
+	for index, scenario := range opt.scenarios {
 		id := opt.id
 		if len(opt.scenarios) > 1 {
 			id, err = testkit.GenerateRunID()
@@ -77,6 +77,11 @@ func runRound(ctx context.Context, opt options) (code int, err error) {
 		fmt.Println(string(data))
 		if result.ExitCode == 1 {
 			return 1, nil
+		}
+		if shouldQuiesce(result, scenario, index+1 < len(opt.scenarios)) {
+			if err := quiescePassedScenario(ctx, opt.id, id, scenario); err != nil {
+				return 2, fmt.Errorf("environment: quiesce %s (%s): %w", scenario, id, err)
+			}
 		}
 		if result.ExitCode == 2 {
 			fmt.Printf("BLOCKED-ENVIRONMENT %s (run %s)\n", scenario, id)

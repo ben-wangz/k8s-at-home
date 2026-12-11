@@ -41,6 +41,7 @@ func waitForGCUnknown(ctx context.Context, environment testkit.CaseContext) (map
 }
 
 func waitForGCJobSuccess(ctx context.Context, environment testkit.CaseContext, name string) error {
+	var startup gcStartupMonitor
 	for {
 		job, err := testkit.KubectlGet(ctx, environment.Namespace, "job", name)
 		if err != nil {
@@ -52,6 +53,9 @@ func waitForGCJobSuccess(ctx context.Context, environment testkit.CaseContext, n
 		}
 		if testkit.Int(status["failed"]) > 0 {
 			return fmt.Errorf("GC Job %s failed before recovery", name)
+		}
+		if err := startup.check(ctx, environment.Namespace, name, testkit.ObjectString(job, "metadata", "uid")); err != nil {
+			return err
 		}
 		select {
 		case <-ctx.Done():
@@ -109,6 +113,7 @@ func recoverGC(ctx context.Context, environment testkit.CaseContext, expectedID 
 }
 
 func waitForGCFailure(ctx context.Context, environment testkit.CaseContext) (map[string]any, error) {
+	var startup gcStartupMonitor
 	for {
 		response, err := support.AdminRequest(ctx, environment, http.MethodGet, "/api/v1/gc", nil, nil)
 		if err != nil {
@@ -129,6 +134,9 @@ func waitForGCFailure(ctx context.Context, environment testkit.CaseContext) (map
 			return run, nil
 		case "failed_unknown", "succeeded":
 			return nil, fmt.Errorf("GC run ended in unexpected state %s", state)
+		}
+		if err := startup.check(ctx, environment.Namespace, testkit.String(run["jobName"]), testkit.String(run["jobUID"])); err != nil {
+			return nil, err
 		}
 		select {
 		case <-ctx.Done():
@@ -165,6 +173,7 @@ func verifyFailedGCJob(ctx context.Context, environment testkit.CaseContext, sta
 }
 
 func waitForGC(ctx context.Context, environment testkit.CaseContext) (map[string]any, error) {
+	var startup gcStartupMonitor
 	return waitForGCStatus(ctx, func(ctx context.Context) (map[string]any, error) {
 		response, err := support.AdminRequest(ctx, environment, http.MethodGet, "/api/v1/gc", nil, nil)
 		if err != nil {
@@ -175,10 +184,12 @@ func waitForGC(ctx context.Context, environment testkit.CaseContext) (map[string
 			return nil, err
 		}
 		return status, nil
+	}, func(ctx context.Context, run map[string]any) error {
+		return startup.check(ctx, environment.Namespace, testkit.String(run["jobName"]), testkit.String(run["jobUID"]))
 	})
 }
 
-func waitForGCStatus(ctx context.Context, read func(context.Context) (map[string]any, error)) (map[string]any, error) {
+func waitForGCStatus(ctx context.Context, read func(context.Context) (map[string]any, error), check func(context.Context, map[string]any) error) (map[string]any, error) {
 	for {
 		status, err := read(ctx)
 		if err != nil {
@@ -193,6 +204,11 @@ func waitForGCStatus(ctx context.Context, read func(context.Context) (map[string
 			}
 		case "failed", "failed_unknown":
 			return nil, fmt.Errorf("GC run ended in state %s", state)
+		}
+		if check != nil && testkit.String(run["state"]) != "succeeded" {
+			if err := check(ctx, run); err != nil {
+				return nil, err
+			}
 		}
 		select {
 		case <-ctx.Done():

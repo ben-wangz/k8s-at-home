@@ -57,3 +57,34 @@ func TestPodObjectRunnerScheduling(t *testing.T) {
 		})
 	}
 }
+
+func TestPodObjectForwardsOnlyNonEmptyOverrides(t *testing.T) {
+	names := []string{"REGISTRY_HUB_TEST_ZOT_IMAGE", "REGISTRY_HUB_TEST_PROBE_IMAGE", "REGISTRY_HUB_TEST_PLATFORM", "REGISTRY_HUB_TEST_REGISTRY_IMAGE_REPOSITORY", "REGISTRY_HUB_TEST_REGISTRY_IMAGE_DIGEST"}
+	for _, name := range names {
+		t.Setenv(name, "")
+	}
+	extract := func() map[string]string {
+		pod := podObject(options{}, "run", "runner-smoke", "", "", "", 105)
+		containers := pod["spec"].(fields)["containers"].([]fields)
+		env := make(map[string]string)
+		for _, entry := range containers[0]["env"].([]fields) {
+			if value, ok := entry["value"].(string); ok {
+				env[entry["name"].(string)] = value
+			}
+		}
+		return env
+	}
+	env := extract()
+	for _, name := range names {
+		if _, present := env[name]; present {
+			t.Errorf("empty override %s was forwarded", name)
+		}
+		t.Setenv(name, "override-"+name)
+	}
+	env = extract()
+	for _, name := range names {
+		if env[name] != "override-"+name {
+			t.Errorf("override %s not forwarded: %q", name, env[name])
+		}
+	}
+}

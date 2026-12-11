@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -51,6 +52,14 @@ func podObject(opt options, id, scenario, release, revision, upstreamImage strin
 		{"CASE_RUNNER_IMAGE_DIGEST", digest}, {"CASE_RUNNER_SUT_IMAGE", opt.sutImage}, {"CASE_RUNNER_STATE_FIXTURE", opt.stateImage},
 		{"CASE_RUNNER_UPSTREAM_FIXTURE", upstreamImage}, {"CASE_RUNNER_SMOKE_FAIL", fmt.Sprint(opt.injectFailure)}} {
 		env = append(env, fields{"name": item[0], "value": item[1]})
+	}
+	for _, name := range []string{
+		"REGISTRY_HUB_TEST_ZOT_IMAGE", "REGISTRY_HUB_TEST_PROBE_IMAGE", "REGISTRY_HUB_TEST_PLATFORM",
+		"REGISTRY_HUB_TEST_REGISTRY_IMAGE_REPOSITORY", "REGISTRY_HUB_TEST_REGISTRY_IMAGE_DIGEST",
+	} {
+		if value := os.Getenv(name); value != "" {
+			env = append(env, fields{"name": name, "value": value})
+		}
 	}
 	container := fields{"name": handoff.Container, "image": opt.image, "env": env, "args": []string(opt.selected),
 		"terminationMessagePolicy": "FallbackToLogsOnError", "resources": fields{
