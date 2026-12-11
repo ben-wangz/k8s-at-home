@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os/exec"
 	"strings"
+	"time"
 )
 
 type CommandResult struct {
@@ -15,39 +18,30 @@ type CommandResult struct {
 }
 
 func Command(ctx context.Context, name string, args ...string) (CommandResult, error) {
-	return runCommand(ctx, "", name, args...)
+	return runCommand(ctx, "", nil, name, args...)
 }
 
 func CommandDir(ctx context.Context, directory, name string, args ...string) (CommandResult, error) {
-	return runCommand(ctx, directory, name, args...)
-}
-
-func runCommand(ctx context.Context, directory, name string, args ...string) (CommandResult, error) {
-	command := exec.CommandContext(ctx, name, args...)
-	command.Dir = directory
-	var stdout, stderr bytes.Buffer
-	command.Stdout = &stdout
-	command.Stderr = &stderr
-	if err := command.Run(); err != nil {
-		message := strings.TrimSpace(stderr.String())
-		if len(message) > 1200 {
-			message = message[:1200]
-		}
-		if message != "" {
-			return CommandResult{}, fmt.Errorf("%s failed: %w: %s", name, err, message)
-		}
-		return CommandResult{}, fmt.Errorf("%s failed: %w", name, err)
-	}
-	return CommandResult{Stdout: stdout.Bytes(), Stderr: stderr.Bytes()}, nil
+	return runCommand(ctx, directory, nil, name, args...)
 }
 
 func CommandInput(ctx context.Context, input []byte, name string, args ...string) (CommandResult, error) {
+	return runCommand(ctx, "", bytes.NewReader(input), name, args...)
+}
+
+func runCommand(ctx context.Context, directory string, input io.Reader, name string, args ...string) (CommandResult, error) {
 	command := exec.CommandContext(ctx, name, args...)
-	command.Stdin = bytes.NewReader(input)
+	// Bound the pipe wait even when a descendant inherits stdout or stderr.
+	command.WaitDelay = 2 * time.Second
+	command.Dir = directory
+	command.Stdin = input
 	var stdout, stderr bytes.Buffer
 	command.Stdout = &stdout
 	command.Stderr = &stderr
 	if err := command.Run(); err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil && !errors.Is(err, ctxErr) {
+			err = errors.Join(ctxErr, err)
+		}
 		message := strings.TrimSpace(stderr.String())
 		if len(message) > 1200 {
 			message = message[:1200]

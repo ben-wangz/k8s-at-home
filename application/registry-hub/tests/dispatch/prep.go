@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -76,7 +77,9 @@ func prepareOnly(ctx context.Context, opt options) (err error) {
 	}
 	defer func() {
 		if err != nil {
-			_ = completeRound(context.WithoutCancel(ctx), opt.id, "finished")
+			if finishErr := finishRound(ctx, opt.id); finishErr != nil {
+				err = errors.Join(err, finishErr)
+			}
 		}
 	}()
 	if err := stepZero(ctx, opt.id); err != nil {

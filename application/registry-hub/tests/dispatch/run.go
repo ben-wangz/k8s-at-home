@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	upstream "github.com/ben-wangz/registry-hub-tests/features/upstream-auth-transport"
 	"github.com/ben-wangz/registry-hub-tests/internal/fixtureimage"
@@ -37,13 +36,7 @@ func runRound(ctx context.Context, opt options) (code int, err error) {
 	}
 	fmt.Printf("Round %s in %s\n", opt.id, handoff.Namespace)
 	defer func() {
-		finalCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second)
-		defer cancel()
-		finishErr := completeRound(finalCtx, opt.id, "finished")
-		if finishErr == nil && code == 0 && !opt.retainSuccess {
-			finishErr = cleanupRun(context.WithoutCancel(ctx), opt.id)
-		}
-		if finishErr != nil {
+		if finishErr := finalizeRun(ctx, opt.id, code == 0 && !opt.retainSuccess); finishErr != nil {
 			err = errors.Join(err, finishErr)
 			if code == 0 {
 				code = 2
@@ -89,6 +82,16 @@ func runRound(ctx context.Context, opt options) (code int, err error) {
 		}
 	}
 	return code, nil
+}
+
+func finalizeRun(ctx context.Context, id string, clean bool) error {
+	if err := finishRound(ctx, id); err != nil {
+		return err
+	}
+	if clean {
+		return cleanupRun(ctx, id)
+	}
+	return nil
 }
 
 func runScenario(ctx context.Context, runtime *runner.Runtime, opt options, id, scenario string) (handoff.Result, error) {

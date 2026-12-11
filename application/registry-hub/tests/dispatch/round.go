@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/ben-wangz/registry-hub-tests/internal/handoff"
 	"github.com/ben-wangz/registry-hub-tests/internal/testkit"
@@ -22,6 +23,16 @@ func startRound(ctx context.Context, id string) error {
 
 func completeRound(ctx context.Context, id, state string) error {
 	return transitionRound(ctx, id, "active", state)
+}
+
+func finishRound(ctx context.Context, id string) error {
+	// Allow the next step-0 to recover this round even after dispatch is canceled.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second)
+	defer cancel()
+	if err := completeRound(ctx, id, "finished"); err != nil {
+		return fmt.Errorf("mark round %s finished: %w", id, err)
+	}
+	return nil
 }
 
 func registerRun(ctx context.Context, id, run string) error {

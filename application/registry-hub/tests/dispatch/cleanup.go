@@ -30,7 +30,18 @@ func stepZero(ctx context.Context, current string) error {
 	return nil
 }
 
+const cleanupTimeout = 12 * time.Minute
+
 func cleanupRun(ctx context.Context, id string) error {
+	ctx, cancel := context.WithTimeout(ctx, cleanupTimeout)
+	defer cancel()
+	if err := cleanupRunObjects(ctx, id); err != nil {
+		return fmt.Errorf("cleanup %s: %w", id, err)
+	}
+	return nil
+}
+
+func cleanupRunObjects(ctx context.Context, id string) error {
 	marker, err := testkit.KubectlGet(ctx, handoff.Namespace, "configmap", roundName(id))
 	if err == nil {
 		return cleanRound(ctx, id, marker)
@@ -82,6 +93,8 @@ func verifyRound(marker fields, id string) error {
 }
 
 func cleanRound(ctx context.Context, id string, marker fields) error {
+	ctx, cancel := context.WithTimeout(ctx, cleanupTimeout)
+	defer cancel()
 	if err := verifyRound(marker, id); err != nil {
 		return err
 	}
@@ -91,8 +104,6 @@ func cleanRound(ctx context.Context, id string, marker fields) error {
 			return err
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, 12*time.Minute)
-	defer cancel()
 	objects, err := listObjects(ctx, "pods,configmaps", handoff.RoundLabel+"="+id)
 	if err != nil {
 		return err
