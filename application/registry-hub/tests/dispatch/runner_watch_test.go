@@ -106,6 +106,70 @@ func TestReadPodResultRejectsInvalidHandoffAndPermanentPullFailure(t *testing.T)
 	}
 }
 
+func TestAwaitRunnerPodStopsOnPermanentImagePullFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name, reason, message string
+	}{
+		{"invalid reference", "InvalidImageName", "couldn't parse image name"},
+		{"manifest missing", "ErrImagePull", "failed to resolve reference: manifest unknown"},
+		{"unauthorized", "ErrImagePull", "failed to authorize: Unauthorized"},
+		{"authentication required", "ImagePullBackOff", `Back-off pulling image "registry.local/case-runner": ErrImagePull: authentication required`},
+		{"access denied", "ErrImagePull", "pull access denied, repository does not exist or may require authorization"},
+		{"forbidden status", "ImagePullBackOff", "ErrImagePull: unexpected status from HEAD request to https://registry.local/v2/runner/manifests/latest: 403"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				checks := 0
+				_, err := awaitRunnerPod(t.Context(), watchOptions(15*time.Minute), watchRun, watchScenario, watchRevision, "uid", 105, func(context.Context) (fields, error) {
+					checks++
+					if checks > 1 {
+						t.Fatal("permanent image pull error was polled again")
+					}
+					return watchPullFailure(tc.reason, tc.message), nil
+				})
+				if err == nil || !strings.Contains(err.Error(), "image cannot be pulled: "+tc.message) {
+					t.Fatalf("wait = %v, want immediate image pull error", err)
+				}
+			})
+		})
+	}
+}
+
+func TestAwaitRunnerPodRetriesTransientOrUnknownImagePullFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name, reason, message string
+	}{
+		{"proxy HTTP 500", "ErrImagePull", "pulling from host failed with status code [manifests sha256:abcd]: 500 Internal Server Error: upstream manifest not found"},
+		{"token service HTTP 503", "ImagePullBackOff", "ErrImagePull: failed to authorize: unexpected status from token service: 503 Service Unavailable (unauthorized upstream)"},
+		{"timeout", "ImagePullBackOff", "ErrImagePull: pull access denied on one mirror: other mirror: i/o timeout"},
+		{"rate limit", "ErrImagePull", "unauthorized at first mirror: retry failed: HTTP 429 Too Many Requests"},
+		{"EOF", "ErrImagePull", "proxy: manifest unknown; other host: unexpected EOF"},
+		{"bare backoff", "ImagePullBackOff", `Back-off pulling image "registry.local/case-runner"`},
+		{"error word in reference", "ErrImagePull", `failed to pull "registry.local/denied/case-runner": unclassified error`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				opt := watchOptions(15 * time.Minute)
+				finished := terminatedRunner(t, opt, 0)
+				start := time.Now()
+				result, err := awaitRunnerPod(t.Context(), opt, watchRun, watchScenario, watchRevision, "uid", 105, func(context.Context) (fields, error) {
+					if time.Since(start) < 4*time.Second {
+						return watchPullFailure(tc.reason, tc.message), nil
+					}
+					return watchPod("Succeeded", "node", finished), nil
+				})
+				if err != nil || result.ExitCode != 0 || result.RunID != watchRun || time.Since(start) != 4*time.Second {
+					t.Fatalf("wait = %+v, err = %v after %s, want successful retry", result, err, time.Since(start))
+				}
+			})
+		})
+	}
+}
+
+func watchPullFailure(reason, message string) fields {
+	return watchPod("Pending", "node", fields{"waiting": fields{"reason": reason, "message": message}})
+}
+
 func watchOptions(pullTimeout time.Duration) options {
 	return options{pullTimeout: pullTimeout, image: "registry.local/case-runner@sha256:" + strings.Repeat("a", 64)}
 }

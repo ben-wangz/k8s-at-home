@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
@@ -201,9 +202,41 @@ func readPodResult(observation runnerPodObservation, opt options, id, scenario, 
 		return handoff.Result{}, true, fmt.Errorf("%s: %s", observation.description, observation.reason)
 	}
 	waiting := observation.waiting
-	message := strings.ToLower(testkit.String(waiting["message"]))
-	if waiting["reason"] == "InvalidImageName" || (waiting["reason"] == "ErrImagePull" && (strings.Contains(message, "not found") || strings.Contains(message, "manifest unknown"))) {
-		return handoff.Result{}, true, fmt.Errorf("%s: image cannot be pulled: %s", observation.description, testkit.String(waiting["message"]))
+	if message := testkit.String(waiting["message"]); isPermanentImagePullFailure(testkit.String(waiting["reason"]), message) {
+		return handoff.Result{}, true, fmt.Errorf("%s: image cannot be pulled: %s", observation.description, message)
 	}
 	return handoff.Result{}, false, nil
+}
+
+var (
+	imagePullHTTPStatus = regexp.MustCompile(`(?:^|\b(?:http(?: status(?: code)?)?|status(?: code)?|returned)(?: \[[^]\n]+\])?[: \t]+|:[ \t]+)(401|403|404|408|429|5[0-9]{2})\b`)
+	// Error words may appear in repository names, so a slash or dash is not a delimiter.
+	retryableImagePullDetail = regexp.MustCompile(`(?:^|[[:space:]:("\[])(?:timeout|timed out|deadline exceeded|rate[ -]limit(?:ed|ing)?|too many requests|toomanyrequests|eof|connection (?:refused|reset)|no such host)(?:$|[[:space:]:,.;)"\]])`)
+	permanentImagePullDetail = regexp.MustCompile(`(?:^|[[:space:]:("\[])(?:not found|manifest unknown|unauthorized|authentication required|denied|forbidden|insufficient_scope)(?:$|[[:space:]:,.;)"\]])`)
+)
+
+func isPermanentImagePullFailure(reason, message string) bool {
+	switch reason {
+	case "InvalidImageName":
+		return true
+	case "ErrImagePull", "ImagePullBackOff":
+		// Backoff can carry the last pull failure. Bare backoff is retryable.
+	default:
+		return false
+	}
+	message = strings.ToLower(strings.TrimSpace(message))
+	// A mirror or proxy can wrap several errors in one message. Retry if any cause looks transient.
+	if retryableImagePullDetail.MatchString(message) {
+		return false
+	}
+	permanent := permanentImagePullDetail.MatchString(message)
+	for _, match := range imagePullHTTPStatus.FindAllStringSubmatch(message, -1) {
+		switch match[1] {
+		case "401", "403", "404":
+			permanent = true
+		default: // 408, 429, or 5xx
+			return false
+		}
+	}
+	return permanent
 }

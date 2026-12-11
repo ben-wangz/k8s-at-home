@@ -41,6 +41,8 @@ Use `env-prep --id <run-id> --scenario <scenario> --image "$BACKEND"` to prepare
 
 `--pull-timeout` (default 15 minutes) sets the startup warning threshold. Dispatch reports the observed scheduling or container state at this threshold and can still accept a late start. The overall Pod wait remains bounded by `--pull-timeout` plus the case budget plus 620 seconds. Dispatch validates the runner container's termination message as soon as the container exits, even if Kubernetes has yet to publish a terminal Pod phase.
 
+For the runner image, `InvalidImageName` blocks the scenario immediately. `ErrImagePull` and `ImagePullBackOff` block it immediately when the message clearly reports a missing manifest or access denial, including HTTP 401, 403, or 404. If the message also reports a transient failure such as HTTP 408, 429, or 5xx, a timeout, rate limiting, or EOF, dispatch continues polling within the same deadline. Bare backoff and unrecognized pull errors also stay on that bounded wait path.
+
 ## Evidence and cleanup
 
 ```sh
