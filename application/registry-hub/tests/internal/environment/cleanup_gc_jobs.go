@@ -3,6 +3,7 @@ package environment
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/ben-wangz/registry-hub-tests/internal/testkit"
 )
@@ -83,8 +84,15 @@ func validateGCJobOwnership(object map[string]any, fullname string) error {
 }
 
 func (environment Environment) ensureReleaseResourcesGone(ctx context.Context, release string) error {
+	selector := "app.kubernetes.io/instance=" + release
 	for _, resource := range releaseResources {
-		remaining, err := environment.listIdentities(ctx, resource, "app.kubernetes.io/instance="+release)
+		if resource == "pods" {
+			if err := environment.waitForReleasePodsGone(ctx, release, selector); err != nil {
+				return err
+			}
+			continue
+		}
+		remaining, err := environment.listIdentities(ctx, resource, selector)
 		if err != nil {
 			return err
 		}
@@ -93,4 +101,28 @@ func (environment Environment) ensureReleaseResourcesGone(ctx context.Context, r
 		}
 	}
 	return nil
+}
+
+func (environment Environment) waitForReleasePodsGone(ctx context.Context, release, selector string) error {
+	// Helm waits for its objects; their dependent Pods can disappear afterward.
+	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	defer cancel()
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	lastPod := "none"
+	for {
+		remaining, err := environment.listIdentities(ctx, "pods", selector)
+		if err != nil {
+			return fmt.Errorf("verify Pod removal for release %s (last observed Pod: %s): %w", release, lastPod, err)
+		}
+		if len(remaining) == 0 {
+			return nil
+		}
+		lastPod = remaining[0].Name
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("waiting for release %s Pods to disappear (last observed Pod: %s): %w", release, lastPod, ctx.Err())
+		case <-ticker.C:
+		}
+	}
 }

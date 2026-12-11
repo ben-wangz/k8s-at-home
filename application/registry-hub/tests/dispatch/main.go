@@ -86,7 +86,7 @@ func parseOptions(action string, args []string) (options, error) {
 	flags.StringVar(&opt.stateImage, "state-fixture-image", "", "prebuilt state fixture image pinned by digest")
 	flags.Var(&opt.scenarios, "scenario", "scenario ID, repeatable")
 	flags.Var(&opt.selected, "case", "case selection, repeatable for one scenario")
-	flags.DurationVar(&opt.pullTimeout, "pull-timeout", 15*time.Minute, "budget to start each Pod")
+	flags.DurationVar(&opt.pullTimeout, "pull-timeout", 15*time.Minute, "startup warning threshold and startup allowance in the overall Pod wait budget")
 	flags.BoolVar(&opt.injectFailure, "inject-failure", false, "inject a runner-smoke assertion failure")
 	flags.BoolVar(&opt.prepared, "prepared", false, "consume an environment created by env-prep")
 	flags.BoolVar(&opt.retainSuccess, "retain-success", false, "retain a successful runner-smoke round for contract inspection")

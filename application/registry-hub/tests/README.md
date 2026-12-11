@@ -39,6 +39,8 @@ Before starting the next scenario in a round, dispatch scales the passed scenari
 
 Use `env-prep --id <run-id> --scenario <scenario> --image "$BACKEND"` to prepare the Helm release separately, then invoke `run --prepared --id <run-id>` with the same scenario and runner image. Use the compiled binary to observe all three exit codes. A round exits `0` if every selected scenario passes, `1` on an assertion failure, and `2` when environment blockers prevent a complete result. Independent scenarios continue after an environment block.
 
+`--pull-timeout` (default 15 minutes) sets the startup warning threshold. Dispatch reports the observed scheduling or container state at this threshold and can still accept a late start. The overall Pod wait remains bounded by `--pull-timeout` plus the case budget plus 620 seconds. Dispatch validates the runner container's termination message as soon as the container exits, even if Kubernetes has yet to publish a terminal Pod phase.
+
 ## Evidence and cleanup
 
 ```sh
@@ -51,7 +53,7 @@ kubectl -n develop get pod -l rh-test-run=smoke-ok
 
 The JSON termination message carries run and image identity, exit code, case totals, and the evidence selector. The runner writes its full `run.json` to stdout. Collect detailed evidence from Kubernetes while the objects exist. Successful rounds clean up after collection of the termination messages. `runner-smoke --retain-success` keeps a successful smoke Pod for manual contract verification. Failed and blocked rounds retain evidence until the next dispatch step-0 or explicit `cleanup --run`. Cleanup logs the deleted objects. Keep active rounds out of cleanup. Allow enough time to inspect evidence before starting the next round.
 
-Step-0 recovery shares one 12-minute budget across discovery and cleanup of all finished rounds. End-of-round and explicit cleanup each have a 12-minute budget that includes the initial lookup and any fallback discovery. All three honor SIGINT and SIGTERM. A canceled run or failed `env-prep` gets up to 8 seconds to mark its round finished for later cleanup. A cleanup interrupted by a signal or deadline returns exit `2`. Retry with `cleanup --run <round-id>` once Kubernetes is reachable. If the marker update failed, verify the round is no longer active before attempting recovery.
+Step-0 recovery shares one 12-minute budget across discovery and cleanup of all finished rounds. End-of-round and explicit cleanup each have a 12-minute budget that includes the initial lookup and any fallback discovery. After Helm uninstall, cleanup rechecks the release's Pods for up to 90 seconds within the remaining budget to allow for asynchronous Pod deletion. All three cleanup paths honor SIGINT and SIGTERM. A canceled run or failed `env-prep` gets up to 8 seconds to mark its round finished for later cleanup. A cleanup interrupted by a signal or deadline returns exit `2`. Retry with `cleanup --run <round-id>` once Kubernetes is reachable. If the marker update failed, verify the round is no longer active before attempting recovery.
 
 Cancellation stops the direct `kubectl` or Helm subprocess. The subprocess pipe wait is bounded, but cancellation does not terminate arbitrary descendants. For a hard stop during full regression, supervise the dispatch process group and check for leftover processes after the run.
 

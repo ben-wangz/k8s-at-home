@@ -100,62 +100,110 @@ func podName(id string) string  { return "rh-case-runner-" + id }
 func prepName(id string) string { return "rh-case-prep-" + id }
 
 func awaitPod(ctx context.Context, opt options, id, scenario, revision, uid string, budget int) (handoff.Result, error) {
-	started := time.Now()
+	return awaitRunnerPod(ctx, opt, id, scenario, revision, uid, budget, func(ctx context.Context) (fields, error) {
+		return testkit.KubectlGet(ctx, handoff.Namespace, "pod", podName(id))
+	})
+}
+
+func awaitRunnerPod(ctx context.Context, opt options, id, scenario, revision, uid string, budget int, getPod func(context.Context) (fields, error)) (handoff.Result, error) {
+	startupNotice := time.Now().Add(opt.pullTimeout)
 	ctx, cancel := context.WithTimeout(ctx, opt.pullTimeout+time.Duration(budget+620)*time.Second)
 	defer cancel()
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
+	lastObservation := "no status observed"
+	observedStart, notified := false, false
 	for {
-		pod, err := testkit.KubectlGet(ctx, handoff.Namespace, "pod", podName(id))
+		pod, err := getPod(ctx)
 		if err != nil {
-			return handoff.Result{}, err
+			return handoff.Result{}, fmt.Errorf("observe runner Pod (last observed: %s): %w", lastObservation, err)
 		}
 		if testkit.ObjectString(pod, "metadata", "uid") != uid {
 			return handoff.Result{}, fmt.Errorf("runner Pod identity changed")
 		}
-		result, done, err := readPod(pod, opt, id, scenario, revision, time.Since(started))
+		observation := observeRunnerPod(pod)
+		lastObservation = observation.description
+		result, done, err := readPodResult(observation, opt, id, scenario, revision)
 		if done || err != nil {
 			return result, err
 		}
+		if observation.running && !observedStart {
+			observedStart = true
+			if notified {
+				fmt.Printf("Runner Pod %s: %s\n", podName(id), lastObservation)
+			}
+		}
+		if !observedStart && !notified && !time.Now().Before(startupNotice) {
+			notified = true
+			fmt.Printf("Runner Pod %s after %s: %s; continuing within the overall timeout\n", podName(id), opt.pullTimeout, lastObservation)
+		}
 		select {
 		case <-ctx.Done():
-			return handoff.Result{}, ctx.Err()
+			return handoff.Result{}, fmt.Errorf("wait for runner Pod (last observed: %s): %w", lastObservation, ctx.Err())
 		case <-ticker.C:
 		}
 	}
 }
 
-func readPod(pod fields, opt options, id, scenario, revision string, elapsed time.Duration) (handoff.Result, bool, error) {
+type runnerPodObservation struct {
+	phase, description, reason string
+	running                    bool
+	waiting, terminated        fields
+}
+
+func observeRunnerPod(pod fields) runnerPodObservation {
 	status := testkit.Map(pod["status"])
-	phase := testkit.String(status["phase"])
-	running := false
+	observation := runnerPodObservation{phase: testkit.String(status["phase"]), reason: testkit.String(status["reason"])}
 	for _, raw := range testkit.Slice(status["containerStatuses"]) {
 		container := testkit.Map(raw)
 		if container["name"] != handoff.Container {
 			continue
 		}
 		state := testkit.Map(container["state"])
-		running = state["running"] != nil
-		if phase == "Succeeded" || phase == "Failed" {
-			if terminated := testkit.Map(state["terminated"]); terminated != nil && testkit.Int(terminated["signal"]) == 0 {
-				result, err := handoff.Decode(testkit.String(terminated["message"]), id, scenario, revision, handoff.ImageDigest(opt.image), int(testkit.Int(terminated["exitCode"])))
-				if err != nil {
-					return result, true, fmt.Errorf("%s (Pod %s, container %s)", err, phase, testkit.String(terminated["reason"]))
-				}
-				return result, true, nil
-			}
-		}
-		waiting := testkit.Map(state["waiting"])
-		message := strings.ToLower(testkit.String(waiting["message"]))
-		if waiting["reason"] == "InvalidImageName" || (waiting["reason"] == "ErrImagePull" && (strings.Contains(message, "not found") || strings.Contains(message, "manifest unknown"))) {
-			return handoff.Result{}, true, fmt.Errorf("image cannot be pulled: %s", testkit.String(waiting["message"]))
-		}
+		observation.running = state["running"] != nil
+		observation.waiting = testkit.Map(state["waiting"])
+		observation.terminated = testkit.Map(state["terminated"])
+		break
 	}
-	if phase == "Failed" || phase == "Succeeded" {
-		return handoff.Result{}, true, fmt.Errorf("Pod %s: %s", phase, testkit.String(status["reason"]))
+	var detail string
+	waitingReason := testkit.String(observation.waiting["reason"])
+	switch {
+	case len(observation.terminated) > 0:
+		detail = "runner container terminated"
+	case observation.running:
+		detail = "runner container started and running"
+	case testkit.ObjectString(pod, "spec", "nodeName") == "" && (observation.phase == "Pending" || observation.phase == ""):
+		detail = "waiting for scheduling"
+	case waitingReason == "ErrImagePull" || waitingReason == "ImagePullBackOff" || waitingReason == "Pulling" || waitingReason == "InvalidImageName":
+		detail = "image pull pending (" + waitingReason + ")"
+	case waitingReason != "":
+		detail = "runner container waiting (" + waitingReason + ")"
+	default:
+		detail = "runner container status unavailable"
 	}
-	if !running && elapsed >= opt.pullTimeout {
-		return handoff.Result{}, true, fmt.Errorf("runner Pod did not start within %s", opt.pullTimeout)
+	observation.description = fmt.Sprintf("Pod phase=%q, %s", observation.phase, detail)
+	return observation
+}
+
+func readPodResult(observation runnerPodObservation, opt options, id, scenario, revision string) (handoff.Result, bool, error) {
+	// With restartPolicy Never, the container exit is final even if Pod phase still says Running.
+	if terminated := observation.terminated; len(terminated) > 0 {
+		if signal := testkit.Int(terminated["signal"]); signal != 0 {
+			return handoff.Result{}, true, fmt.Errorf("%s by signal %d: %s", observation.description, signal, testkit.String(terminated["reason"]))
+		}
+		result, err := handoff.Decode(testkit.String(terminated["message"]), id, scenario, revision, handoff.ImageDigest(opt.image), int(testkit.Int(terminated["exitCode"])))
+		if err != nil {
+			return result, true, fmt.Errorf("%s: %w (container reason %q)", observation.description, err, testkit.String(terminated["reason"]))
+		}
+		return result, true, nil
+	}
+	if observation.phase == "Failed" || observation.phase == "Succeeded" {
+		return handoff.Result{}, true, fmt.Errorf("%s: %s", observation.description, observation.reason)
+	}
+	waiting := observation.waiting
+	message := strings.ToLower(testkit.String(waiting["message"]))
+	if waiting["reason"] == "InvalidImageName" || (waiting["reason"] == "ErrImagePull" && (strings.Contains(message, "not found") || strings.Contains(message, "manifest unknown"))) {
+		return handoff.Result{}, true, fmt.Errorf("%s: image cannot be pulled: %s", observation.description, testkit.String(waiting["message"]))
 	}
 	return handoff.Result{}, false, nil
 }

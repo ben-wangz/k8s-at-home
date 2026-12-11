@@ -114,7 +114,7 @@ func backgroundTaskEvidence(ctx context.Context, environment testkit.CaseContext
 	defer cancel()
 	var evidence string
 	if id := testkit.String(task["id"]); id != "" {
-		response, err := support.AdminRequest(bounded, environment, http.MethodGet, "/api/v1/tasks/"+url.PathEscape(id)+"/dependencies?limit=100", nil, nil)
+		response, err := support.AdminRequest(bounded, environment, http.MethodGet, "/api/v1/tasks/"+url.PathEscape(id)+"/dependencies", nil, nil)
 		if err != nil {
 			evidence = fmt.Sprintf("dependency read: %v", err)
 		} else {
