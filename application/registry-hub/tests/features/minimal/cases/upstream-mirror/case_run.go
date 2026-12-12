@@ -97,7 +97,9 @@ func setupMirrorRun(ctx context.Context, environment testkit.CaseContext) (*mirr
 	if err := upstreamauthtransport.WaitProxyReady(ctx, environment); err != nil {
 		return nil, err
 	}
-	if err := configureBackendProxyEnvironment(ctx, environment); err != nil {
+	if err := testkit.RunPhase(environment, "backend-settings-rollout-readiness", func() error {
+		return configureBackendProxyEnvironment(ctx, environment)
+	}); err != nil {
 		return nil, err
 	}
 	const upstreamRepository = "registry-hub-test/fixture"
