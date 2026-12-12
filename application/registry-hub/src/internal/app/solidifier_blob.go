@@ -106,6 +106,13 @@ func (s *solidifier) TaskYielded(ctx context.Context, task *tasks.Task) {
 		if err := s.service.wakeAvailableQuotaWaiter(ctx, "protected_cache_capacity", s.gate.State()); err != nil && s.service.logger != nil {
 			s.service.logger.Warn("protected cache quota waiter wake failed", "error_class", "storage")
 		}
+		// Bound the extra task-prefix scan on the worker path.
+		bounded, cancel := context.WithTimeout(ctx, 5*time.Second)
+		err := s.service.wakeAvailableQuotaWaiter(bounded, "distribution_quota", s.gate.State())
+		cancel()
+		if err != nil && s.service.logger != nil {
+			s.service.logger.Warn("distribution quota waiter wake failed", "error_class", "storage")
+		}
 	}
 	intent, err := s.service.records.GetBlobIntent(ctx, task.ID)
 	if err != nil {
