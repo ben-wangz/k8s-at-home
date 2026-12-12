@@ -209,7 +209,11 @@ func readPodResult(observation runnerPodObservation, opt options, id, scenario, 
 }
 
 var (
-	imagePullHTTPStatus = regexp.MustCompile(`(?:^|\b(?:http(?: status(?: code)?)?|status(?: code)?|returned)(?: \[[^]\n]+\])?[: \t]+|:[ \t]+)(401|403|404|408|429|5[0-9]{2})\b`)
+	// Require HTTP status context to distinguish response codes from numbers in headers or image references.
+	imagePullHTTPStatus = regexp.MustCompile(`(?:^|[[:space:]("\[])(?:` +
+		`(?:http(?: status(?: code)?)?|status(?: code)?|returned)(?: \[[^]\n]+\])?(?:[ \t]*:[ \t]*|[ \t]+)` +
+		`|unexpected status from (?:token service|(?:get|head) request to https?://[^[:space:]]+):[ \t]+` +
+		`)(401|403|404|408|429|5[0-9]{2})\b`)
 	// Error words may appear in repository names, so a slash or dash is not a delimiter.
 	retryableImagePullDetail = regexp.MustCompile(`(?:^|[[:space:]:("\[])(?:timeout|timed out|deadline exceeded|rate[ -]limit(?:ed|ing)?|too many requests|toomanyrequests|eof|connection (?:refused|reset)|no such host)(?:$|[[:space:]:,.;)"\]])`)
 	permanentImagePullDetail = regexp.MustCompile(`(?:^|[[:space:]:("\[])(?:not found|manifest unknown|unauthorized|authentication required|denied|forbidden|insufficient_scope)(?:$|[[:space:]:,.;)"\]])`)

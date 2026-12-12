@@ -116,6 +116,11 @@ func TestAwaitRunnerPodStopsOnPermanentImagePullFailure(t *testing.T) {
 		{"authentication required", "ImagePullBackOff", `Back-off pulling image "registry.local/case-runner": ErrImagePull: authentication required`},
 		{"access denied", "ErrImagePull", "pull access denied, repository does not exist or may require authorization"},
 		{"forbidden status", "ImagePullBackOff", "ErrImagePull: unexpected status from HEAD request to https://registry.local/v2/runner/manifests/latest: 403"},
+		{"status prefix", "ErrImagePull", "registry response status: 403"},
+		{"HTTP prefix", "ErrImagePull", "registry response HTTP: 401"},
+		{"HTTP status code prefix", "ErrImagePull", "registry response HTTP status code: 404"},
+		{"returned prefix", "ErrImagePull", "registry returned 401"},
+		{"length beside permanent status", "ErrImagePull", "registry returned 403 (length: 429)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -146,6 +151,11 @@ func TestAwaitRunnerPodRetriesTransientOrUnknownImagePullFailure(t *testing.T) {
 		{"EOF", "ErrImagePull", "proxy: manifest unknown; other host: unexpected EOF"},
 		{"bare backoff", "ImagePullBackOff", `Back-off pulling image "registry.local/case-runner"`},
 		{"error word in reference", "ErrImagePull", `failed to pull "registry.local/denied/case-runner": unclassified error`},
+		{"content length", "ErrImagePull", "content-length: 404 bytes"},
+		{"size field", "ImagePullBackOff", "size: 403"},
+		{"proxy status with content length", "ErrImagePull", "proxy returned 502 (content-length: 404)"},
+		{"transient and permanent statuses", "ErrImagePull", "proxy returned 502 (content-length: 404), upstream status: 403"},
+		{"status word in reference", "ErrImagePull", `failed to pull "registry.local/status:404": unclassified error`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
