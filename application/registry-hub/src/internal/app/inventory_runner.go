@@ -125,7 +125,7 @@ func (s *Service) runInventoryLeader(ctx context.Context, leader lease.Lease) er
 			}
 			continue
 		}
-		batchCtx, cancel := context.WithTimeout(ctx, s.inventoryConfig().BatchTimeout)
+		batchCtx, cancel := context.WithTimeoutCause(ctx, s.inventoryConfig().BatchTimeout, errInventoryBatchDeadline)
 		s.updateWorker("inventory_builder", func(state *workerStatus) {
 			state.State = "execution"
 			state.RunID = requestID()
@@ -170,9 +170,12 @@ func (s *Service) advanceInventory(ctx context.Context, leader lease.Lease, stat
 	} else {
 		ctx = withStorageReason(ctx, "inventory_refresh")
 	}
+	budget, _ := ctx.Value(inventoryBudgetKey{}).(*inventoryBudget)
+	timeout := s.inventoryConfig().BatchTimeout
+	assemblyStep := budget != nil && state.Build != nil && state.BuildPhase == 4 && timeout >= inventoryAssemblyMinBatchTimeout
 	if state.Build != nil {
 		if err := s.buildInventoryPage(ctx, state); err != nil {
-			if errors.Is(err, storage.ErrConditionFailed) {
+			if canRestartInventoryBuild(state.BuildPhase, err) {
 				state.Build = nil
 				state.BuildPhase = 0
 				state.BuildToken = ""
@@ -214,28 +217,14 @@ func (s *Service) advanceInventory(ctx context.Context, leader lease.Lease, stat
 			state.NextScanAt = time.Now().Add(s.inventoryConfig().RefreshInterval)
 		}
 	}
-	if err := s.tasks.Leases().Validate(ctx, leader); err != nil {
-		return err
-	}
-	state.ProgressAt = time.Now().UTC()
-	state.Steps++
-	if budget, ok := ctx.Value(inventoryBudgetKey{}).(*inventoryBudget); ok {
-		state.Batch.Steps++
-		state.Batch.StorageOperations = budget.operations.Load()
-	}
-	err := inventory.Update(ctx, s.store, inventory.Prefix+"checkpoint.json", func(old *inventoryCheckpoint) error {
-		if old.Fence > state.Fence {
-			return inventory.ErrSuperseded
-		}
-		*old = *state
+	if assemblyStep && state.BuildPhase == 5 && !inventoryHasTime(ctx, budget.assemblyCheckpointReserve(timeout)) {
+		// The next batch can reconstruct the finished snapshot from assembly.json.
+		// Publication requires a persisted phase transition.
+		state.BuildPhase = 4
 		return nil
-	})
-	if err != nil {
-		return err
 	}
-	if s.metrics != nil && s.metrics.inventory != nil {
-		s.metrics.inventory.progress.Set(float64(state.ProgressAt.Unix()))
-		s.metrics.inventory.steps.Set(float64(state.Steps))
+	if err := s.recordInventoryProgress(ctx, leader, state, budget, assemblyStep); err != nil {
+		return err
 	}
 	if buildID != "" && state.Build == nil && !lastPublished.Equal(state.LastPublishedAt) {
 		if err := s.cleanupPublishedInventoryInputs(ctx, buildID); err != nil {
@@ -243,4 +232,11 @@ func (s *Service) advanceInventory(ctx context.Context, leader lease.Lease, stat
 		}
 	}
 	return nil
+}
+
+func canRestartInventoryBuild(phase int, err error) bool {
+	if phase == 4 && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, storage.ErrUnknownCommit)) {
+		return false
+	}
+	return errors.Is(err, storage.ErrConditionFailed)
 }

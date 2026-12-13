@@ -11,6 +11,11 @@ import (
 
 const inventoryMinimumIdle = 5 * time.Second
 
+// Keep the existing checkpoint cadence for batches with less than one second of reserve.
+const inventoryAssemblyMinBatchTimeout = 4 * time.Second
+
+var errInventoryBatchDeadline = errors.New("inventory batch time budget exhausted")
+
 func (s *Service) claimInventory(ctx context.Context, leader lease.Lease, state *inventoryCheckpoint) error {
 	if err := s.tasks.Leases().Validate(ctx, leader); err != nil {
 		return err
@@ -56,19 +61,22 @@ func (s *Service) fenceInventoryPublication(ctx context.Context, fence uint64) e
 
 func (s *Service) runInventoryBatch(ctx context.Context, leader lease.Lease, state *inventoryCheckpoint) error {
 	ctx, budget := inventoryBudgetContext(ctx)
+	cfg := s.inventoryConfig()
+	reserve := inventoryCheckpointReserve(cfg.BatchTimeout)
 	state.Batch = inventoryBatchProgress{StartedAt: time.Now().UTC()}
-	reserve := min(5*time.Second, s.inventoryConfig().BatchTimeout/4)
-	for steps := 0; steps < s.inventoryConfig().BatchSize; steps++ {
-		if s.inventoryIdle(state) {
+	for {
+		// At this boundary, expiration of the batch's own budget is a yield.
+		if err := ctx.Err(); err != nil && context.Cause(ctx) != errInventoryBatchDeadline {
+			return err
+		}
+		if state.Batch.Steps >= uint64(cfg.BatchSize) || s.inventoryIdle(state) {
 			return nil
 		}
-		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < reserve {
-			if s.metrics != nil {
-				s.metrics.recordEvent("inventory_budget_yield")
-			}
-			return nil
+		needed := reserve
+		if state.Build != nil && state.BuildPhase == 4 {
+			needed = budget.assemblyCheckpointReserve(cfg.BatchTimeout)
 		}
-		if budget.operations.Load() >= uint64(max(32, s.inventoryConfig().BatchSize*8)) {
+		if budget.exhausted(cfg.BatchSize) || !inventoryHasTime(ctx, needed) {
 			if s.metrics != nil {
 				s.metrics.recordEvent("inventory_budget_yield")
 			}
@@ -78,7 +86,49 @@ func (s *Service) runInventoryBatch(ctx context.Context, leader lease.Lease, sta
 			return err
 		}
 	}
+}
+
+func (s *Service) recordInventoryProgress(ctx context.Context, leader lease.Lease, state *inventoryCheckpoint, budget *inventoryBudget, assemblyStep bool) error {
+	// After the first checkpoint, assembly.json can resume work that stays
+	// in phase 4. Every phase transition still requires an outer checkpoint.
+	checkpoint := !assemblyStep || state.BuildPhase != 4 || budget.assemblyCheckpointTime == 0
+	checkpointStarted := time.Now()
+	if checkpoint {
+		if err := s.tasks.Leases().Validate(ctx, leader); err != nil {
+			return err
+		}
+	}
+	state.ProgressAt = time.Now().UTC()
+	state.Steps++
+	if budget != nil {
+		state.Batch.Steps++
+	}
+	if checkpoint {
+		if budget != nil {
+			state.Batch.StorageOperations = budget.operations.Load()
+		}
+		if err := s.saveInventoryCheckpoint(ctx, state); err != nil {
+			return err
+		}
+		if assemblyStep {
+			budget.assemblyCheckpointTime = max(time.Nanosecond, budget.assemblyCheckpointTime, time.Since(checkpointStarted))
+		}
+	}
+	if s.metrics != nil && s.metrics.inventory != nil {
+		s.metrics.inventory.progress.Set(float64(state.ProgressAt.Unix()))
+		s.metrics.inventory.steps.Set(float64(state.Steps))
+	}
 	return nil
+}
+
+func (s *Service) saveInventoryCheckpoint(ctx context.Context, state *inventoryCheckpoint) error {
+	return inventory.Update(ctx, s.store, inventory.Prefix+"checkpoint.json", func(old *inventoryCheckpoint) error {
+		if old.Fence > state.Fence {
+			return inventory.ErrSuperseded
+		}
+		*old = *state
+		return nil
+	})
 }
 
 func (s *Service) inventoryIdle(state *inventoryCheckpoint) bool {

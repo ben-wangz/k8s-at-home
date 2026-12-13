@@ -9,7 +9,25 @@ import (
 type inventoryBudgetKey struct{}
 
 type inventoryBudget struct {
-	operations atomic.Uint64
+	operations             atomic.Uint64
+	assemblyCheckpointTime time.Duration
+}
+
+func (b *inventoryBudget) exhausted(batchSize int) bool {
+	return b.operations.Load() >= uint64(max(32, batchSize*8))
+}
+
+func (b *inventoryBudget) assemblyCheckpointReserve(timeout time.Duration) time.Duration {
+	return max(inventoryCheckpointReserve(timeout), b.assemblyCheckpointTime)
+}
+
+func inventoryCheckpointReserve(timeout time.Duration) time.Duration {
+	return min(5*time.Second, timeout/4)
+}
+
+func inventoryHasTime(ctx context.Context, needed time.Duration) bool {
+	deadline, ok := ctx.Deadline()
+	return !ok || time.Until(deadline) >= needed
 }
 
 type inventoryBatchProgress struct {
