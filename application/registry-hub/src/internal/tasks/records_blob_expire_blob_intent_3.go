@@ -101,6 +101,9 @@ func (r *Records) ListBlobIntents(ctx context.Context, token string, limit int) 
 	for _, entry := range entries {
 		id := strings.TrimSuffix(strings.TrimPrefix(entry.Key, "solidification/blobs/intents/"), ".json")
 		intent, getErr := r.GetBlobIntent(ctx, id)
+		if errors.Is(getErr, storage.ErrNotFound) {
+			continue
+		}
 		if getErr != nil {
 			return nil, "", getErr
 		}
@@ -138,42 +141,5 @@ func (r *Records) RebuildRootBlobDemandIndexes(ctx context.Context) error {
 			return nil
 		}
 		intentToken = nextIntent
-	}
-}
-
-func (r *Records) checkBlobIntentCapacity(ctx context.Context) error {
-	return r.checkBlobIntentCapacityExcept(ctx, "")
-}
-
-func (r *Records) checkBlobIntentCapacityExcept(ctx context.Context, exceptID string) error {
-	limit := r.maxBlobIntents
-	if limit < 1 {
-		limit = 10000
-	}
-	active := 0
-	token := ""
-	for {
-		items, next, err := r.ListBlobIntents(ctx, token, 1000)
-		if err != nil {
-			if errors.Is(err, storage.ErrNotFound) {
-				return nil
-			}
-			return err
-		}
-		for _, item := range items {
-			if item.ID == exceptID {
-				continue
-			}
-			if blobIntentConsumesCapacity(item.State) {
-				active++
-				if active >= limit {
-					return errors.New("solidification blob intent capacity is exhausted")
-				}
-			}
-		}
-		if next == "" {
-			return nil
-		}
-		token = next
 	}
 }

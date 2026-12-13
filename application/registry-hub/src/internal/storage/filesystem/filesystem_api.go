@@ -16,6 +16,9 @@ func (s *Store) Head(ctx context.Context, key string) (result storage.Entry, ret
 }
 
 func (s *Store) Put(ctx context.Context, key string, body io.Reader, size int64, options storage.PutOptions) (storage.Entry, error) {
+	if options.Capacity != nil {
+		return s.putWithCapacity(ctx, key, body, size, options)
+	}
 	return s.put(ctx, key, body, size, options, "")
 }
 

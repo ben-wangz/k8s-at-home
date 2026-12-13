@@ -8,8 +8,6 @@ import (
 )
 
 func (r *Records) StartBlobIntentRound(ctx context.Context, id string) (BlobIntent, error) {
-	r.capacityMu.Lock()
-	defer r.capacityMu.Unlock()
 	current, err := r.GetBlobIntent(ctx, id)
 	if err != nil {
 		return BlobIntent{}, err
@@ -37,9 +35,6 @@ func (r *Records) StartBlobIntentRound(ctx context.Context, id string) (BlobInte
 		if blobIntentActive(current.State) && current.State != IntentVerified {
 			return current, nil
 		}
-		if err := r.checkBlobIntentCapacityExcept(ctx, current.ID); err != nil {
-			return BlobIntent{}, err
-		}
 		next, err := r.createBlobIntent(ctx, current.Identity, current.Round+1, current.Generation, "")
 		if err != nil {
 			return BlobIntent{}, err
@@ -58,14 +53,12 @@ func (r *Records) StartBlobIntentRound(ctx context.Context, id string) (BlobInte
 		} else if errors.Is(err, storage.ErrUnknownCommit) {
 			latestIndex, _, readErr := readBlobIntentIndex(ctx, r.store, indexKey)
 			if readErr != nil {
-				r.discardBlobIntentRound(next)
 				return BlobIntent{}, errors.Join(err, readErr)
 			}
 			if latestIndex.IntentID == next.ID {
 				return next, nil
 			}
-			r.discardBlobIntentRound(next)
-			continue
+			return BlobIntent{}, err
 		} else if errors.Is(err, storage.ErrConditionFailed) {
 			r.discardBlobIntentRound(next)
 			continue

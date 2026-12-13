@@ -21,8 +21,6 @@ func (r *Records) ensureBlobIntent(ctx context.Context, identity BlobIdentity, g
 	if r == nil || r.store == nil {
 		return BlobIntent{}, false, errors.New("solidification record store is unavailable")
 	}
-	r.capacityMu.Lock()
-	defer r.capacityMu.Unlock()
 	if err := validateBlobIdentity(identity); err != nil {
 		return BlobIntent{}, false, err
 	}
@@ -60,8 +58,15 @@ func (r *Records) ensureBlobIntent(ctx context.Context, identity BlobIdentity, g
 						if err := r.ValidateBlobIntentCleanup(ctx, current.ID); err != nil {
 							return BlobIntent{}, false, err
 						}
-						if err := r.checkBlobIntentCapacityExcept(ctx, current.ID); err != nil {
-							return BlobIntent{}, false, err
+						if blobIntentConsumesCapacity(current.State) {
+							// The task is terminal and cleanup has completed. Retire its slot before replacing it.
+							current.State, current.WakeAcknowledged = IntentCancelled, false
+							current.ErrorClass, current.ErrorMessage = "closed_round", "terminal task closed blob demand admission"
+							if err := r.SaveBlobIntent(ctx, &current); errors.Is(err, storage.ErrConditionFailed) || errors.Is(err, storage.ErrUnknownCommit) {
+								continue
+							} else if err != nil {
+								return BlobIntent{}, false, err
+							}
 						}
 						intent, createErr := r.createBlobIntent(ctx, identity, current.Round+1, generation, demandID)
 						if createErr != nil {
@@ -95,9 +100,6 @@ func (r *Records) ensureBlobIntent(ctx context.Context, identity BlobIdentity, g
 					return BlobIntent{}, false, err
 				}
 			}
-			if err := r.checkBlobIntentCapacity(ctx); err != nil {
-				return BlobIntent{}, false, err
-			}
 			intent, createErr := r.createBlobIntent(ctx, identity, current.Round+1, generation, demandID)
 			if createErr != nil {
 				return BlobIntent{}, false, createErr
@@ -116,9 +118,6 @@ func (r *Records) ensureBlobIntent(ctx context.Context, identity BlobIdentity, g
 			return intent, true, nil
 		}
 
-		if err := r.checkBlobIntentCapacity(ctx); err != nil {
-			return BlobIntent{}, false, err
-		}
 		intent, createErr := r.createBlobIntent(ctx, identity, 1, generation, demandID)
 		if createErr != nil {
 			return BlobIntent{}, false, createErr

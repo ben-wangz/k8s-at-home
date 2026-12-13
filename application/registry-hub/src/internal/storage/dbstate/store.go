@@ -103,7 +103,11 @@ func (s *Store) Put(ctx context.Context, key string, body io.Reader, size int64,
 		return storage.Entry{}, err
 	}
 	row := record{Key: []byte(key), Version: "db:" + hex.EncodeToString(revision[:]), ModTime: time.Now().UnixNano(), Size: size, Body: data}
-	err = s.write(ctx, &row, options)
+	if options.Capacity != nil {
+		err = s.writeWithCapacity(ctx, &row, options)
+	} else {
+		err = s.write(ctx, &row, options)
+	}
 	if err != nil {
 		return storage.Entry{}, err
 	}

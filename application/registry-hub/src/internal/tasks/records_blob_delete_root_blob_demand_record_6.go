@@ -129,8 +129,13 @@ func (r *Records) discardBlobIntent(intent BlobIntent, demandID string) {
 			_ = r.store.DeleteIfMatch(ctx, key, entry.Version)
 		}
 	}
-	if intent.version != "" {
-		_ = r.store.DeleteIfMatch(ctx, blobIntentKey(intent.ID), intent.version)
+	current, err := r.GetBlobIntent(ctx, intent.ID)
+	if err != nil || !sameBlobIntentIdentity(current, intent.Identity, intent.Round, intent.Generation) || current.State != IntentWaitingCache {
+		return
+	}
+	current.State, current.ErrorClass = IntentCancelled, "unpublished_round"
+	if err := r.SaveBlobIntent(ctx, &current); err == nil {
+		_ = r.store.DeleteIfMatch(ctx, blobIntentKey(current.ID), current.version)
 	}
 }
 
@@ -138,7 +143,7 @@ func sameBlobIntentIdentity(intent BlobIntent, identity BlobIdentity, round, gen
 	return intent.Identity == identity && intent.Round == round && intent.Generation == generation
 }
 
-func blobIntentKey(id string) string { return "solidification/blobs/intents/" + id + ".json" }
+func blobIntentKey(id string) string { return blobIntentPrefix + id + ".json" }
 
 func blobDemandKey(intentID, demandID string) string {
 	return "solidification/blobs/owners/" + intentID + "/" + demandID + ".json"

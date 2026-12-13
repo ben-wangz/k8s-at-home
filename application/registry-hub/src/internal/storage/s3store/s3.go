@@ -167,6 +167,9 @@ func (s *Store) ReplayUsage() (int64, int64, int) {
 }
 
 func (s *Store) Put(ctx context.Context, key string, body io.Reader, size int64, options storage.PutOptions) (storage.Entry, error) {
+	if options.Capacity != nil {
+		return storage.Entry{}, errors.ErrUnsupported
+	}
 	return s.put(ctx, key, body, size, options, "")
 }
 

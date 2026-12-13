@@ -10,7 +10,6 @@ import (
 	"registry-hub/internal/diagnostics"
 	"registry-hub/internal/storage"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -64,6 +63,7 @@ type BlobIntent struct {
 	LastError           *diagnostics.Failure `json:"lastError,omitempty"`
 	RecoveredAt         time.Time            `json:"recoveredAt,omitempty"`
 	version             string
+	counted             bool
 }
 
 type GraphRole string
@@ -118,7 +118,6 @@ type Records struct {
 	store          storage.Store
 	maxBlobIntents int
 	idleTimeout    time.Duration
-	capacityMu     sync.Mutex
 	demandLocks    [64]chan struct{}
 }
 

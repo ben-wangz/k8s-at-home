@@ -36,6 +36,7 @@ type Object struct {
 }
 
 type PutOptions struct {
+	Capacity *RecordCapacityChange
 	IfAbsent bool
 	IfMatch  string
 }

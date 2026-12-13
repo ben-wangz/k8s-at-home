@@ -24,13 +24,14 @@ func (r *Records) createBlobIntent(ctx context.Context, identity BlobIdentity, r
 	if err != nil {
 		return BlobIntent{}, err
 	}
-	entry, err := r.store.Put(ctx, blobIntentKey(id), bytes.NewReader(data), int64(len(data)), storage.PutOptions{IfAbsent: true})
+	entry, err := r.store.Put(ctx, blobIntentKey(id), bytes.NewReader(data), int64(len(data)), storage.PutOptions{IfAbsent: true, Capacity: r.blobIntentCapacity(1)})
 	if err != nil {
 		if errors.Is(err, storage.ErrUnknownCommit) {
 			loaded, loadErr := r.GetBlobIntent(ctx, id)
 			if loadErr == nil && sameBlobIntentIdentity(loaded, identity, round, generation) {
 				if demandID != "" {
 					if ownerErr := r.LinkBlobDemand(ctx, id, demandID); ownerErr != nil {
+						r.discardBlobIntent(loaded, demandID)
 						return BlobIntent{}, ownerErr
 					}
 				}
@@ -40,7 +41,7 @@ func (r *Records) createBlobIntent(ctx context.Context, identity BlobIdentity, r
 		}
 		return BlobIntent{}, err
 	}
-	intent.version = entry.Version
+	intent.version, intent.counted = entry.Version, true
 	if demandID != "" {
 		if err := r.LinkBlobDemand(ctx, id, demandID); err != nil {
 			intent.version = entry.Version
@@ -78,7 +79,7 @@ func (r *Records) GetBlobIntent(ctx context.Context, id string) (BlobIntent, err
 			intent.ExpiresAt = r.idleExpiry(progressAt)
 		}
 	}
-	intent.version = object.Version
+	intent.version, intent.counted = object.Version, blobIntentConsumesCapacity(intent.State)
 	return intent, nil
 }
 
@@ -114,11 +115,20 @@ func (r *Records) SaveBlobIntent(ctx context.Context, intent *BlobIntent) error 
 	if err != nil {
 		return err
 	}
-	entry, err := r.store.Put(ctx, blobIntentKey(intent.ID), bytes.NewReader(data), int64(len(data)), storage.PutOptions{IfMatch: intent.version})
+	counted := blobIntentConsumesCapacity(intent.State)
+	options := storage.PutOptions{IfMatch: intent.version}
+	if counted != intent.counted {
+		delta := -1
+		if counted {
+			delta = 1
+		}
+		options.Capacity = r.blobIntentCapacity(delta)
+	}
+	entry, err := r.store.Put(ctx, blobIntentKey(intent.ID), bytes.NewReader(data), int64(len(data)), options)
 	if err != nil {
 		return err
 	}
-	intent.version = entry.Version
+	intent.version, intent.counted = entry.Version, counted
 	return nil
 }
 
