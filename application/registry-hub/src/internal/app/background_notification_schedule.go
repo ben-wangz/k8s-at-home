@@ -48,3 +48,26 @@ func nextNotificationPoll(now, due, repair time.Time) time.Time {
 	}
 	return next
 }
+
+func (s *Service) recordNotificationScanIssue(status *workqueue.Status, scan workqueue.NotificationScan) {
+	if status.ErrorEntity != scan.SkippedKey || time.Since(status.ErrorAt) >= time.Minute {
+		s.backgroundEvent("notify", "index_entry_deferred", scan.SkippedErr)
+		status.ErrorAt, status.ErrorClass, status.ErrorEntity = time.Now().UTC(), diagnosticReason(scan.SkippedErr), scan.SkippedKey
+	}
+}
+
+func notificationQueueTurn(found bool, err error, scan workqueue.NotificationScan, due, repair time.Time) (time.Time, bool) {
+	now := time.Now()
+	switch {
+	case found:
+		return time.Time{}, false
+	case err != nil:
+		return now.Add(time.Second), false
+	case scan.More() || !now.Before(repair):
+		return time.Time{}, false
+	case scan.SkippedErr != nil:
+		return nextNotificationPoll(now, due, now.Add(time.Second)), false
+	default:
+		return nextNotificationPoll(now, due, repair), true
+	}
+}

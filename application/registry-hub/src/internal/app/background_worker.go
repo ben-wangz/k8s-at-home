@@ -25,6 +25,7 @@ func (s *Service) runBackgroundQueueLeader(ctx context.Context, holder lease.Lea
 	idleDelay := time.Duration(0)
 	idleQueue := false
 	notifyRepairAt := time.Time{}
+	var notifyScan workqueue.NotificationScan
 	initial, initialCancel, admitted := s.beginSweepInitialization(ctx, kind)
 	if !admitted {
 		return
@@ -62,6 +63,7 @@ func (s *Service) runBackgroundQueueLeader(ctx context.Context, holder lease.Lea
 		var entry storage.Entry
 		var job workqueue.Job
 		var indexedDue time.Time
+		var notifyLookupErr error
 		var ok bool
 		var err error
 		if kind == "notify" {
@@ -71,7 +73,12 @@ func (s *Service) runBackgroundQueueLeader(ctx context.Context, holder lease.Lea
 					s.backgroundEvent(kind, "index_repair_deferred", repairErr)
 				}
 			}
-			job, indexedDue, err = q.NextNotification(pollCtx, time.Now())
+			job, indexedDue, err = q.NextNotification(pollCtx, time.Now(), &notifyScan)
+			notifyLookupErr = err
+			if notifyScan.SkippedErr != nil {
+				s.recordNotificationScanIssue(&status, notifyScan)
+				scanFailed = true
+			}
 			ok = job.ID != ""
 			if ok {
 				entry.Key = workqueue.Key(kind, job.ID)
@@ -162,11 +169,7 @@ func (s *Service) runBackgroundQueueLeader(ctx context.Context, holder lease.Lea
 			nextRound = time.Now().Add(idleDelay)
 		}
 		if kind == "notify" {
-			if ok || !time.Now().Before(notifyRepairAt) {
-				nextRound, idleQueue = time.Time{}, false
-			} else {
-				nextRound, idleQueue = nextNotificationPoll(time.Now(), indexedDue, notifyRepairAt), true
-			}
+			nextRound, idleQueue = notificationQueueTurn(ok, notifyLookupErr, notifyScan, indexedDue, notifyRepairAt)
 		}
 		release()
 		s.observeQueueDependency(kind)

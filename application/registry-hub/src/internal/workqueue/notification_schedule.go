@@ -76,6 +76,23 @@ func (q Queue) updateNotificationSchedule(ctx context.Context, job *Job) {
 }
 
 func (q Queue) removeNotificationSchedule(ctx context.Context, entry storage.Entry) error {
+	if entry.Version == "" {
+		listed := entry
+		var err error
+		entry, err = q.Store.Head(ctx, listed.Key)
+		if errors.Is(err, storage.ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if listed.MetadataFingerprint != "" && entry.MetadataFingerprint != listed.MetadataFingerprint {
+			return nil // The listed file was replaced before its version could be read.
+		}
+		if entry.Version == "" {
+			return storage.ErrUnavailable
+		}
+	}
 	if err := inventory.ValidateWriteGuard(ctx); err != nil {
 		return err
 	}
@@ -86,29 +103,63 @@ func (q Queue) removeNotificationSchedule(ctx context.Context, entry storage.Ent
 	return err
 }
 
-func (q Queue) NextNotification(ctx context.Context, now time.Time) (Job, time.Time, error) {
-	entries, err := storage.ScanAfter(ctx, q.Store, notificationSchedulePrefix, "", 32)
-	if err != nil {
-		return Job{}, time.Time{}, err
-	}
-	for _, entry := range entries {
-		parts := strings.Split(strings.TrimPrefix(entry.Key, notificationSchedulePrefix), "/")
-		if len(parts) == 3 && len(parts[0]) == 20 && len(parts[1]) == 64 && len(parts[2]) == 64 {
-			job, err := q.Read(ctx, "notify", parts[1])
-			if err != nil && !errors.Is(err, storage.ErrNotFound) && !errors.Is(err, storage.ErrCorruptObject) {
+type NotificationScan struct {
+	after      string
+	SkippedKey string
+	SkippedErr error
+}
+
+func (scan NotificationScan) More() bool { return scan.after != "" }
+
+func (q Queue) NextNotification(ctx context.Context, now time.Time, scan *NotificationScan) (Job, time.Time, error) {
+	const pageSize = 32
+	scan.SkippedKey, scan.SkippedErr = "", nil
+	for page := 0; page < 4; page++ {
+		entries, err := storage.ScanAfter(ctx, q.Store, notificationSchedulePrefix, scan.after, pageSize)
+		if err != nil {
+			return Job{}, time.Time{}, err
+		}
+		for _, entry := range entries {
+			if err := ctx.Err(); err != nil {
 				return Job{}, time.Time{}, err
 			}
-			if err == nil && job.notificationScheduleKey() == entry.Key {
-				nanos, _ := strconv.ParseInt(parts[0], 10, 64) // The full key matched a formatted timestamp.
-				if at := time.Unix(0, nanos); at.After(now) {
-					return Job{}, at, nil
+			readCtx, cancel := context.WithTimeout(ctx, time.Second)
+			job, scheduledAt, err := q.readNotificationSchedule(readCtx, entry)
+			cancel()
+			if ctx.Err() != nil {
+				return Job{}, time.Time{}, ctx.Err()
+			}
+			if err != nil && scan.SkippedErr == nil {
+				scan.SkippedKey, scan.SkippedErr = entry.Key, err
+			}
+			if job.ID != "" {
+				scan.after = ""
+				if scheduledAt.After(now) {
+					return Job{}, scheduledAt, nil
 				}
 				return job, time.Time{}, nil
 			}
+			scan.after = entry.Key
 		}
-		if err := q.removeNotificationSchedule(ctx, entry); err != nil {
-			return Job{}, time.Time{}, err
+		if len(entries) < pageSize {
+			scan.after = ""
+			break
 		}
 	}
 	return Job{}, time.Time{}, nil
+}
+
+func (q Queue) readNotificationSchedule(ctx context.Context, entry storage.Entry) (Job, time.Time, error) {
+	parts := strings.Split(strings.TrimPrefix(entry.Key, notificationSchedulePrefix), "/")
+	if len(parts) == 3 && len(parts[0]) == 20 && len(parts[1]) == 64 && len(parts[2]) == 64 {
+		job, err := q.Read(ctx, "notify", parts[1])
+		if err != nil && !errors.Is(err, storage.ErrNotFound) {
+			return Job{}, time.Time{}, err
+		}
+		if err == nil && job.notificationScheduleKey() == entry.Key {
+			nanos, _ := strconv.ParseInt(parts[0], 10, 64) // The full key matched a formatted timestamp.
+			return job, time.Unix(0, nanos), nil
+		}
+	}
+	return Job{}, time.Time{}, q.removeNotificationSchedule(ctx, entry)
 }

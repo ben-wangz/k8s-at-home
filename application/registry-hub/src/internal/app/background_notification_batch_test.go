@@ -23,7 +23,7 @@ func TestNotificationBatchPersistsBoundedProgressAndSupersedesOldRevision(t *tes
 		t.Fatal(err)
 	}
 	q := s.backgroundQueue()
-	job, _, err := q.NextNotification(ctx, time.Now())
+	job, _, err := q.NextNotification(ctx, time.Now(), &workqueue.NotificationScan{})
 	if err != nil || job.ID == "" {
 		t.Fatalf("schedule = %s, %v", job.ID, err)
 	}
