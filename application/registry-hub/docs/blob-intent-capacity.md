@@ -1,0 +1,19 @@
+# Blob Intent capacity and upgrade
+
+`REGISTRY_HUB_SOLIDIFICATION_MAX_BLOB_INTENTS` bounds the total number of active Blob Intent records in one state store. All replicas sharing that store should use the same limit. The occupying states are `waiting_cache`, `waiting_quota`, `ready`, `running`, and `retry_wait`. Creating an intent or moving an inactive intent into one of these states reserves one slot. Verification, anchoring, failure, and cancellation release it when the conditional state write commits. Existing occupying intents can keep progressing when the store is at or above its limit.
+
+PostgreSQL serializes capacity-changing writes on one control row and commits the conditional record write and the count in the same transaction. SQLite takes its database writer lock for the same transaction. The standalone filesystem store takes a shared-namespace file lock and persists a dirty count before changing the record. After a crash or an uncertain filesystem write, the next capacity-changing operation rebuilds the count while holding that lock. Regular saves within the same occupancy class bypass the counter.
+
+A newly created intent consumes capacity before the identity index publishes it. A definitively rejected publication retires the candidate and releases the slot. If the publication outcome is uncertain, the caller checks the identity index or leaves the record for idle expiry. An unpublished intent has the same idle deadline as any other intent waiting for cache. A replacement for an older, still-counted intent first checks that its task is terminal and protection cleanup is complete before cancelling that older intent. The next round then competes for a slot using the same global limit.
+
+## Upgrade and rollback
+
+1. Stop all old Registry Hub writers using the state store before starting the new version. Old binaries do not update the capacity counter. For a single replica, use a deployment strategy that stops the old writer before starting its replacement.
+2. The first capacity-changing write rebuilds the counter from existing intent records. PostgreSQL and SQLite stream those rows in the transaction. Filesystem rebuilds skip entries that have disappeared. Growth is rejected while the reconstructed count is at or above the configured limit.
+3. To roll back, stop the new writers before starting the older version. For a later upgrade from that older version, stop all writers and clear only the derived counter before restarting the new version. In PostgreSQL and SQLite the counter is the `record-capacity-blob-intents-v1` row in `registry_hub_state_control`. In the standalone filesystem store it is `system/record-capacity/blob-intents-v1.json`. Keep the intent records and identity indexes. The next new-version capacity-changing write rebuilds the counter.
+
+## Notification recovery
+
+A `notify` job that sees a permanently failed `wake_root` job records `dependency_failed` with the responsible child ID. After fixing the child error, retry the child background work and then retry the parent with the existing background work retry API. A parent confirms the child using its matching receipt or durable completion marker. An obsolete demand revision completes as superseded without acknowledging the current intent revision.
+
+The notification schedule is derived from durable job state and can be rebuilt by the notification worker. The worker visits jobs in runnable-time order, checks each selected entry against the current job version, and checkpoints at most 16 notification steps per claim. It stops starting another step after 200 milliseconds in the batch. The existing per-unit deadline still bounds individual storage calls. Object lease wait links are similarly derived from task state. Release signals check the specific resource immediately, and an index scan handles expiry, missed signals, and restarts. Task reconciliation backfills older waiting tasks.

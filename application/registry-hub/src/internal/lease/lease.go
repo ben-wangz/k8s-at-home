@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"registry-hub/internal/storage"
@@ -121,6 +122,14 @@ func (m *Manager) Active(ctx context.Context, key string) (bool, error) {
 	return current.State == "held" && current.ExpiresAt.After(time.Now()), nil
 }
 
+type releaseKey struct{}
+
+// IsObjectRelease identifies a conditional lease release on the write path.
+func IsObjectRelease(ctx context.Context) bool {
+	marked, _ := ctx.Value(releaseKey{}).(bool)
+	return marked
+}
+
 func (m *Manager) Release(ctx context.Context, lease Lease) error {
 	previous, current, err := m.read(ctx, lease.Key)
 	if err != nil {
@@ -128,6 +137,9 @@ func (m *Manager) Release(ctx context.Context, lease Lease) error {
 	}
 	if !matches(current, lease) {
 		return ErrLost
+	}
+	if strings.HasPrefix(lease.Key, "leases/objects/") {
+		ctx = context.WithValue(ctx, releaseKey{}, true)
 	}
 	current.State = "released"
 	current.ExpiresAt = time.Now().UTC()

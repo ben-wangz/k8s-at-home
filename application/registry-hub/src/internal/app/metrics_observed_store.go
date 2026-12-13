@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"registry-hub/internal/lease"
 	"registry-hub/internal/storage"
 	"strings"
 	"time"
@@ -61,6 +62,9 @@ func (s *observedStore) Put(ctx context.Context, key string, body io.Reader, siz
 	s.ObserveIO(ctx, "write", source.Count, time.Since(started))
 	if err == nil {
 		s.metrics.recordInventorySnapshotWrite(ctx, key, source.Count)
+		if s.objectLeaseReleased != nil && lease.IsObjectRelease(ctx) {
+			s.objectLeaseReleased(strings.TrimPrefix(key, "leases/"))
+		}
 	}
 	s.record(callCtx, "put", err, started)
 	s.inventoryChanged(ctx, key, entry.Version, err)

@@ -140,10 +140,11 @@ func expectedStorageError(err error) bool {
 }
 
 type observedStore struct {
-	diagnosticFailure func(context.Context, string, error, time.Time)
-	inventoryNotify   func()
-	inventoryChange   func(context.Context, string, string) error
-	backgroundNotify  func(context.Context, string, time.Time)
+	diagnosticFailure   func(context.Context, string, error, time.Time)
+	inventoryNotify     func()
+	inventoryChange     func(context.Context, string, string) error
+	backgroundNotify    func(context.Context, string, time.Time)
+	objectLeaseReleased func(string)
 	storage.Store
 	metrics *metrics
 	logger  *slog.Logger

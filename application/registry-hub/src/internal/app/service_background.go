@@ -28,7 +28,7 @@ func (s *Service) startBackgroundWorkers(ctx context.Context, database *splitsto
 	workers = append(workers, s.runDiagnosticEventSink)
 	workers = append(workers, s.runDiagnosticSourceWakeSink, s.runDiagnosticWorkWakeBatch)
 	workers = append(workers, s.runDiagnosticRetention)
-	workers = append(workers, s.runRetryRequestRetention)
+	workers = append(workers, s.runRetryRequestRetention, s.runObjectLeaseWakes)
 	workers = append(workers, s.cleanupTimers.run)
 	workers = append(workers, func(ctx context.Context) {
 		defer collectorPace.Stop()

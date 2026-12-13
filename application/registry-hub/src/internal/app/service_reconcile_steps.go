@@ -123,13 +123,7 @@ func (s *Service) reconcileTaskResourceWait(ctx context.Context, task tasks.Task
 			return err
 		}
 	case "object_lease_pending":
-		if !strings.HasPrefix(task.WaitResourceKey, "objects/") {
-			return nil
-		}
-		active, err := s.tasks.Leases().Active(ctx, task.WaitResourceKey)
-		if err != nil || active {
-			return err
-		}
+		return s.registerObjectLeaseWait(ctx, task)
 	case "protection_busy", "protection_reconcile_pending", "protection_write_pending":
 		ready, err := s.protectionTaskWaitReady(ctx, task)
 		if err != nil || !ready {

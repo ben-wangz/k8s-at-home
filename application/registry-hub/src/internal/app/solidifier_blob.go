@@ -94,6 +94,14 @@ func (s *solidifier) processBlob(ctx context.Context, task *tasks.Task, taskLeas
 }
 
 func (s *solidifier) TaskYielded(ctx context.Context, task *tasks.Task) {
+	if isObjectLeaseWait(*task) {
+		bounded, cancel := context.WithTimeout(ctx, 2*time.Second)
+		err := s.service.registerObjectLeaseWait(bounded, *task)
+		cancel()
+		if err != nil {
+			s.service.backgroundEvent("object_lease_wake", "registration_deferred", err)
+		}
+	}
 	if isProtectionTaskWait(*task) {
 		s.service.protectionTaskWaits.add(task.ID, time.Now())
 		s.service.signalTaskReconciliation()

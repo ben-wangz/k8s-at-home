@@ -81,6 +81,7 @@ type Service struct {
 	cleanupTimers           *cleanupTimers
 	queueCheckpoints        *queueCheckpointBuffer
 	backgroundReady         map[string]chan struct{}
+	objectLeaseWakes        chan string
 	backgroundWake          map[string]chan struct{}
 	backgroundRetryWake     map[string]chan struct{}
 	collectorSlots          chan struct{}
@@ -176,6 +177,7 @@ func New(cfg config.Config, logger *slog.Logger) (*Service, error) {
 		pushSlots: make(chan struct{}, 16), upstreamSlots: make(chan struct{}, 32),
 		solidificationSlots: make(chan struct{}, cfg.Limits.Workers),
 		blobIntentEvents:    make(chan tasks.BlobIdentity, 256),
+		objectLeaseWakes:    make(chan string, 256),
 		limiter:             newRequestLimiter(cfg.Limits.GlobalRate, cfg.Limits.GlobalBurst, cfg.Limits.NoAuthRate, cfg.Limits.NoAuthBurst), nativeCache: make(map[string]nativeReferrerCapability),
 	}
 	if logger != nil {
@@ -193,6 +195,7 @@ func New(cfg config.Config, logger *slog.Logger) (*Service, error) {
 		observed.inventoryNotify = func() { service.inventoryDirty.Store(true) }
 		observed.inventoryChange = service.recordInventoryChange
 		observed.backgroundNotify = service.signalBackgroundScans
+		observed.objectLeaseReleased = service.signalObjectLeaseRelease
 		observed.diagnosticFailure = service.recordDiagnosticStorageFailure
 	}
 	for index := range service.upstreamPerKey {
