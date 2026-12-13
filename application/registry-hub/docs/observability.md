@@ -95,3 +95,54 @@ registry_hub_gc_gate{state=~"failed|failed_unknown"} == 1
 A reasonable initial alert set covers sustained storage warnings, a failed GC gate, readiness failures, a growing task backlog, and increased `429` or `503` responses. Scope alerts to each instance and allow for expected GC windows. For request metrics, select `status="Too Many Requests"` or `status="Service Unavailable"`.
 
 Metrics use bounded labels. Repository names, tags, digests, tokens, and full URLs are not metric dimensions; use authenticated task queries for object-specific investigation.
+
+## On-demand Go profiling
+
+Profiling is disabled by default. Use the backend image released with this chart, which includes profiling support. To verify a source build, build the backend image from the same commit as the chart and set `backend.image.registry`, `backend.image.repository`, and `backend.image.tag` (or `backend.image.digest`) explicitly to select that image.
+
+Enable profiling in the Helm values and apply the updated release.
+
+```yaml
+backend:
+  diagnostics:
+    profiling:
+      enabled: true
+      durationSeconds: 10
+```
+
+`durationSeconds` defaults to 10 and accepts whole seconds from 1 to 30. Missing profiling settings use their defaults, including on upgrades with `--reuse-values`. Helm can coalesce an explicit `null` into an unset value, which also uses the default. Each authorized GET collects for the configured duration. Requests with a body or query parameters return `400`. The backend returns `409` if the same process is already collecting or serving a profile. Request cancellation or backend shutdown stops the collection. Disabling the feature removes both routes.
+
+Choose the backend Pod handling the work you want to observe and forward its private admin port. Set `NAMESPACE` and `BACKEND_POD` for that Pod:
+
+```sh
+kubectl -n "$NAMESPACE" port-forward "pod/$BACKEND_POD" 18081:8081
+```
+
+In a second terminal, set `ADMIN_NETRC` to the absolute path of a mode `0600` netrc file with a `machine 127.0.0.1` entry for a Basic credential with `task-admin` permission. See [Security](security.md#generated-admin-credentials) for preparing this file. Bearer credentials with `task-admin` are also supported. An `observe`-only credential receives `403`.
+
+```sh
+umask 077
+PROFILE_DIR=$(mktemp -d)
+cd "$PROFILE_DIR" || exit 1
+ADMIN_URL=http://127.0.0.1:18081
+curl --fail --silent --show-error --netrc-file "$ADMIN_NETRC" \
+  "$ADMIN_URL/debug/pprof/trace" -o registry-hub.trace
+curl --fail --silent --show-error --netrc-file "$ADMIN_NETRC" \
+  "$ADMIN_URL/debug/pprof/profile" -o registry-hub.cpu.pprof
+```
+
+The backend writes each capture to temporary storage with a 64 MiB limit and serves only completed files without caching. If the capture exceeds the limit, the backend stops it, deletes the temporary file, and returns `500` with `PROFILING_TOO_LARGE`. Downloads have a 60-second write deadline and are interrupted on backend shutdown. The trace covers the whole Go process, including concurrent requests and background work. Choose a short capture window during the activity you are investigating.
+
+```sh
+umask 077
+cd "$PROFILE_DIR" || exit 1
+go tool trace -pprof=sched registry-hub.trace > registry-hub.sched.pprof
+go tool trace -pprof=sync registry-hub.trace > registry-hub.sync.pprof
+go tool trace -pprof=net registry-hub.trace > registry-hub.net.pprof
+go tool pprof -top -cum registry-hub.sched.pprof
+go tool pprof -top -cum registry-hub.sync.pprof
+go tool pprof -top -cum registry-hub.net.pprof
+go tool pprof -top -cum registry-hub.cpu.pprof
+```
+
+The trace profiles rank stacks by scheduler delay, synchronization blocking, or network blocking. The CPU profile ranks stacks by sampled CPU time. Exact function call counts require separate measurement. Keep downloaded profiles and credentials in protected local storage outside the repository.

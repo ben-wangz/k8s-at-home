@@ -25,6 +25,13 @@ func (s *Service) handleAdmin(writer http.ResponseWriter, request *http.Request)
 		return
 	}
 	permission := adminPermission(request.Method, request.URL.Path)
+	profile, profiling := s.runtimeProfileFor(request)
+	profileHasBody := false
+	if profiling {
+		permission = auth.TaskAdmin
+		writer.Header().Set("Cache-Control", "no-store")
+		profileHasBody = hasRuntimeProfileBody(writer, request)
+	}
 	if permission == "" {
 		registryapi.WriteError(writer, http.StatusNotFound, "UNSUPPORTED", "management endpoint does not exist")
 		return
@@ -38,6 +45,14 @@ func (s *Service) handleAdmin(writer http.ResponseWriter, request *http.Request)
 	readObservation := request.Method == http.MethodGet && (request.URL.Path == "/api/v1/gc" || request.URL.Path == "/api/v1/referrers/reconcile") && principal.Allows(auth.Observe)
 	if !principal.Allows(permission) && !readObservation {
 		registryapi.WriteError(writer, http.StatusForbidden, "DENIED", "management permission is required")
+		return
+	}
+	if profiling {
+		if profileHasBody {
+			writeAdminError(writer, http.StatusBadRequest, "UNSUPPORTED", "profiling requests must not have a body")
+			return
+		}
+		s.serveRuntimeProfile(writer, request, profile, maxRuntimeProfileBytes)
 		return
 	}
 	if request.URL.Path == "/metrics" {

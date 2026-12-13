@@ -12,6 +12,27 @@
 {{- if and (eq .Values.backend.dnsPolicy "None") (empty .Values.backend.dnsConfig.nameservers) }}
 {{- fail "backend.dnsPolicy None requires backend.dnsConfig.nameservers" }}
 {{- end }}
+{{- $profiling := dict }}
+{{- if hasKey .Values.backend.diagnostics "profiling" }}
+  {{- $profiling = .Values.backend.diagnostics.profiling }}
+  {{- if not (kindIs "map" $profiling) }}
+    {{- fail "backend.diagnostics.profiling must be an object" }}
+  {{- end }}
+{{- end }}
+{{- $profilingEnabled := false }}
+{{- if hasKey $profiling "enabled" }}
+  {{- if not (kindIs "bool" $profiling.enabled) }}
+    {{- fail "backend.diagnostics.profiling.enabled must be a boolean" }}
+  {{- end }}
+  {{- $profilingEnabled = $profiling.enabled }}
+{{- end }}
+{{- $profilingDuration := "10" }}
+{{- if hasKey $profiling "durationSeconds" }}
+  {{- $profilingDuration = toJson $profiling.durationSeconds }}
+  {{- if not (regexMatch "^([1-9]|[12][0-9]|30)$" $profilingDuration) }}
+    {{- fail "backend.diagnostics.profiling.durationSeconds must be an integer between 1 and 30" }}
+  {{- end }}
+{{- end }}
 apiVersion: {{ include "common.capabilities.deployment.apiVersion" . }}
 kind: Deployment
 metadata:
@@ -170,6 +191,10 @@ spec:
               value: {{ printf "%d" (int64 .Values.backend.background.queueCheckpointSeconds) | quote }}
             - name: REGISTRY_HUB_METRICS_RECONCILE_SECONDS
               value: {{ printf "%d" (int64 .Values.backend.background.metricsReconcileSeconds) | quote }}
+            - name: REGISTRY_HUB_DIAGNOSTIC_PROFILING_ENABLED
+              value: {{ $profilingEnabled | quote }}
+            - name: REGISTRY_HUB_DIAGNOSTIC_PROFILING_DURATION_SECONDS
+              value: {{ $profilingDuration | quote }}
             - name: REGISTRY_HUB_DIAGNOSTIC_EVENT_FLUSH_SECONDS
               value: {{ printf "%d" (int64 .Values.backend.diagnostics.ordinaryEventFlushSeconds) | quote }}
             - name: REGISTRY_HUB_DIAGNOSTIC_WORK_WAKE_SECONDS

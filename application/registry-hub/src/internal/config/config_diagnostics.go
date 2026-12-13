@@ -3,6 +3,7 @@ package config
 import "time"
 
 type Diagnostics struct {
+	Profiling                     Profiling
 	OrdinaryEventFlushInterval    time.Duration
 	CriticalEventFlushInterval    time.Duration
 	OrdinaryWorkWakeInterval      time.Duration
@@ -36,6 +37,7 @@ type Diagnostics struct {
 
 func DefaultDiagnostics() Diagnostics {
 	return Diagnostics{
+		Profiling:                     Profiling{Duration: defaultProfilingDuration},
 		OrdinaryEventFlushInterval:    time.Minute,
 		CriticalEventFlushInterval:    5 * time.Second,
 		OrdinaryWorkWakeInterval:      5 * time.Second,
@@ -66,6 +68,9 @@ func DefaultDiagnostics() Diagnostics {
 
 func (c Diagnostics) WithDefaults() Diagnostics {
 	defaults := DefaultDiagnostics()
+	if c.Profiling.Duration == 0 {
+		c.Profiling.Duration = defaults.Profiling.Duration
+	}
 	if c.OrdinaryWorkWakeInterval <= 0 {
 		c.OrdinaryWorkWakeInterval = defaults.OrdinaryWorkWakeInterval
 	}

@@ -106,6 +106,9 @@ type Service struct {
 
 func New(cfg config.Config, logger *slog.Logger) (*Service, error) {
 	cfg.Diagnostics = cfg.Diagnostics.WithDefaults()
+	if err := cfg.Diagnostics.Profiling.Validate(); err != nil {
+		return nil, err
+	}
 	serviceMetrics := newMetrics()
 	backendStore, err := openServiceStore(context.Background(), cfg)
 	if err != nil {

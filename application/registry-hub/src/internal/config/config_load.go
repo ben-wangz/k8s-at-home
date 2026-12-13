@@ -195,6 +195,8 @@ func Load() (Config, error) {
 		return cfg, errList
 	}
 	cfg.S3 = loadS3(intValue, secondsValue, replayMaxDiskBytes)
+	cfg.Diagnostics.Profiling, err = loadProfiling()
+	parseErrors = errors.Join(parseErrors, err)
 	if parseErrors != nil {
 		return cfg, parseErrors
 	}

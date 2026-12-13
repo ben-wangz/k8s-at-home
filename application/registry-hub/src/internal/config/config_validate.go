@@ -14,6 +14,9 @@ func (c Config) Validate() error {
 		return err
 	}
 	diagnostics := c.Diagnostics
+	if err := diagnostics.Profiling.Validate(); err != nil {
+		return err
+	}
 	if interval := diagnostics.OrdinaryWorkWakeInterval; interval != 0 && (interval < time.Second || interval > time.Minute) {
 		return errors.New("ordinary work diagnostic wake interval must be between one and sixty seconds")
 	}

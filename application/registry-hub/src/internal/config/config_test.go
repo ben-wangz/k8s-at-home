@@ -158,6 +158,9 @@ func clearRegistryHubEnvironment(t *testing.T) {
 		name, _, _ := strings.Cut(item, "=")
 		if strings.HasPrefix(name, "REGISTRY_HUB_") || name == "POD_NAMESPACE" {
 			t.Setenv(name, "")
+			if err := os.Unsetenv(name); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 }

@@ -14,7 +14,7 @@ backend:
   image:
     registry: ghcr.io
     repository: ben-wangz/k8s-at-home-registry-hub-backend
-    tag: 0.2.40
+    tag: 0.2.41
     digest: ""
     pullPolicy: IfNotPresent
   serviceAccount:
@@ -48,6 +48,9 @@ backend:
     queueCheckpointSeconds: 30
     metricsReconcileSeconds: 60
   diagnostics:
+    profiling:
+      enabled: false
+      durationSeconds: 10
     ordinaryEventFlushSeconds: 60
     criticalEventFlushSeconds: 5
     ordinaryWorkWakeSeconds: 5
