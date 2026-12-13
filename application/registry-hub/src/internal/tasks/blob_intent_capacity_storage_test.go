@@ -63,6 +63,11 @@ func checkBlobIntentCapacityMigration(t *testing.T, a, b storage.Store) {
 			t.Fatal(err)
 		}
 	}
+	// A malformed historical row stays in the count after healthy records release their slots.
+	malformed := "{"
+	if _, err := a.Put(ctx, blobIntentKey(strings.Repeat("c", 32)), strings.NewReader(malformed), int64(len(malformed)), storage.PutOptions{IfAbsent: true}); err != nil {
+		t.Fatal(err)
+	}
 	r1, r2 := NewRecords(a), NewRecords(b)
 	r1.SetMaxBlobIntents(1)
 	r2.SetMaxBlobIntents(1)
@@ -85,6 +90,11 @@ func checkBlobIntentCapacityMigration(t *testing.T, a, b storage.Store) {
 	if _, err := r2.SetBlobIntentState(ctx, legacyTwo, IntentCancelled, "", ""); err != nil {
 		t.Fatal(err)
 	}
+	if err := ensure(r1, 5); !errors.Is(err, storage.ErrRecordCapacity) {
+		t.Fatalf("untrusted legacy record must still occupy a slot after healthy releases: %v", err)
+	}
+	r1.SetMaxBlobIntents(2)
+	r2.SetMaxBlobIntents(2)
 	start, results := make(chan struct{}), make(chan error, 2)
 	for i, r := range []*Records{r1, r2} {
 		go func() {

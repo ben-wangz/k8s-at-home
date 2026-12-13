@@ -10,6 +10,7 @@ var ErrRecordCapacity = errors.New("solidification blob intent capacity is exhau
 // RecordCapacityChange accompanies a conditional Put that changes membership in
 // a bounded set. The store commits the membership change and count together.
 // Member rebuilds the count from authoritative records after a legacy upgrade.
+// ErrCorruptObject classifies a malformed record, which conservatively occupies one slot.
 type RecordCapacityChange struct {
 	Name   string
 	Prefix string

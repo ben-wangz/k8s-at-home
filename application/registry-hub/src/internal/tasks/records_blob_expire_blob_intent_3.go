@@ -8,41 +8,36 @@ import (
 	"time"
 )
 
-func (r *Records) ExpireBlobIntent(ctx context.Context, id string, cutoff time.Time) (BlobIntent, bool, error) {
-	for attempt := 0; attempt < 16; attempt++ {
-		intent, err := r.GetBlobIntent(ctx, id)
-		if err != nil {
-			return BlobIntent{}, false, err
-		}
-		switch intent.State {
-		case IntentWaitingCache, IntentWaitingQuota, IntentReady, IntentRetryWait:
-		default:
-			return intent, false, nil
-		}
-		if intent.ExpiresAt.IsZero() || intent.ExpiresAt.After(cutoff) {
-			return intent, false, nil
-		}
-		intent.State = IntentCancelled
-		intent.WakeAcknowledged = false
-		intent.ErrorClass = "idle_expired"
-		intent.ErrorMessage = "solidification intent expired without progress"
-		if err := r.SaveBlobIntent(ctx, &intent); errors.Is(err, storage.ErrConditionFailed) {
-			continue
-		} else if errors.Is(err, storage.ErrUnknownCommit) {
-			latest, readErr := r.GetBlobIntent(ctx, id)
-			if readErr != nil {
-				return BlobIntent{}, false, errors.Join(err, readErr)
-			}
-			if latest.State == IntentCancelled && latest.ErrorClass == "idle_expired" {
-				return latest, true, nil
-			}
-			continue
-		} else if err != nil {
-			return BlobIntent{}, false, err
-		}
-		return intent, true, nil
+// ExpireBlobIntent retires the exact revision whose task and protection were checked.
+func (r *Records) ExpireBlobIntent(ctx context.Context, intent BlobIntent, cutoff time.Time) (BlobIntent, bool, error) {
+	switch intent.State {
+	case IntentWaitingCache, IntentWaitingQuota, IntentReady, IntentRetryWait:
+	default:
+		return intent, false, nil
 	}
-	return BlobIntent{}, false, storage.ErrUnavailable
+	if intent.ExpiresAt.IsZero() || intent.ExpiresAt.After(cutoff) {
+		return intent, false, nil
+	}
+	intent.State = IntentCancelled
+	intent.WakeAcknowledged = false
+	intent.ProtectionSessionID = ""
+	intent.ErrorClass = "idle_expired"
+	intent.ErrorMessage = "solidification intent expired without progress"
+	err := r.SaveBlobIntent(ctx, &intent)
+	switch {
+	case err == nil:
+		return intent, true, nil
+	case errors.Is(err, storage.ErrConditionFailed), errors.Is(err, storage.ErrNotFound):
+		return BlobIntent{}, false, nil
+	case errors.Is(err, storage.ErrUnknownCommit):
+		latest, readErr := r.GetBlobIntent(ctx, intent.ID)
+		if readErr == nil && sameBlobIntentIdentity(latest, intent.Identity, intent.Round, intent.Generation) && latest.State == IntentCancelled && latest.ErrorClass == "idle_expired" {
+			return latest, true, nil
+		}
+		return BlobIntent{}, false, errors.Join(err, readErr)
+	default:
+		return BlobIntent{}, false, err
+	}
 }
 
 func (r *Records) SetBlobIntentProtectionSession(ctx context.Context, id, sessionID string) error {

@@ -104,14 +104,14 @@ func (s *Store) rebuildCapacityCount(ctx context.Context, change storage.RecordC
 			if errors.Is(err, storage.ErrNotFound) {
 				continue
 			}
-			if err != nil {
+			member := false
+			if err == nil {
+				member, err = change.Member(entry.Key, body)
+			}
+			if err != nil && !errors.Is(err, storage.ErrCorruptObject) {
 				return 0, err
 			}
-			member, err := change.Member(entry.Key, body)
-			if err != nil {
-				return 0, err
-			}
-			if member {
+			if member || err != nil {
 				count++
 			}
 		}
@@ -128,11 +128,13 @@ func (s *Store) capacityObject(ctx context.Context, key string, limit int64) ([]
 		return nil, err
 	}
 	data, err := io.ReadAll(io.LimitReader(object.Body, limit+1))
-	err = errors.Join(err, object.Body.Close())
+	if err := errors.Join(err, object.Body.Close()); err != nil {
+		return nil, err
+	}
 	if int64(len(data)) > limit {
 		return nil, storage.ErrCorruptObject
 	}
-	return data, err
+	return data, nil
 }
 
 func (s *Store) saveCapacityCount(ctx context.Context, key string, count recordCapacityCount) error {

@@ -13,12 +13,8 @@ func (r *Records) blobIntentCapacity(delta int) *storage.RecordCapacityChange {
 }
 
 func blobIntentCapacityMember(key string, data []byte) (bool, error) {
-	var record struct {
-		SchemaVersion int             `json:"schemaVersion"`
-		ID            string          `json:"id"`
-		State         BlobIntentState `json:"state"`
-	}
-	if len(data) > 1<<20 || json.Unmarshal(data, &record) != nil || record.SchemaVersion != solidificationRecordSchema || !validID(record.ID) || key != blobIntentKey(record.ID) || !strings.HasPrefix(key, blobIntentPrefix) || !validBlobIntentState(record.State) {
+	var record BlobIntent
+	if len(data) > 1<<20 || json.Unmarshal(data, &record) != nil || record.SchemaVersion != solidificationRecordSchema || !validID(record.ID) || key != blobIntentKey(record.ID) || !strings.HasPrefix(key, blobIntentPrefix) || !validBlobIntentState(record.State) || validateBlobIdentity(record.Identity) != nil || record.Round == 0 {
 		return false, storage.ErrCorruptObject
 	}
 	return blobIntentConsumesCapacity(record.State), nil

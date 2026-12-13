@@ -104,10 +104,10 @@ func rebuildCapacityCount(ctx context.Context, db *gorm.DB, change storage.Recor
 			return 0, databaseError(ctx, err, false)
 		}
 		member, err := change.Member(string(key), body)
-		if err != nil {
+		if err != nil && !errors.Is(err, storage.ErrCorruptObject) {
 			return 0, err
 		}
-		if member {
+		if member || err != nil {
 			count++
 		}
 	}

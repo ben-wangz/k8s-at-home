@@ -45,21 +45,20 @@ func (s *Service) reconcileBlobIntent(ctx context.Context, intent tasks.BlobInte
 		}
 	}
 	if intent.State == tasks.IntentWaitingCache || intent.State == tasks.IntentWaitingQuota {
+		now := time.Now().UTC()
+		if !intent.ExpiresAt.IsZero() && !intent.ExpiresAt.After(now) {
+			return s.expireIdleBlobIntent(ctx, intent, now)
+		}
 		cached, cacheErr := s.inspectReadyBlob(ctx, s.cache, intent.Identity.Authority, intent.Identity.Repository, intent.Identity.Digest)
 		if cacheErr != nil {
 			return cacheErr
 		}
 		if !cached.Present {
-			if !intent.ExpiresAt.IsZero() && !intent.ExpiresAt.After(time.Now().UTC()) {
-				if err := s.expireIdleBlobIntent(ctx, intent, time.Now().UTC()); err != nil {
-					return err
-				}
-			}
 			return nil
 		}
-		ready, readyErr := s.records.SetBlobIntentReady(ctx, intent.ID, cached.MediaType, cached.DataVersion, cached.Size)
-		if readyErr != nil {
-			return readyErr
+		ready, ok, err := s.records.ReconcileBlobIntentReady(ctx, intent, cached.MediaType, cached.DataVersion, cached.Size)
+		if err != nil || !ok {
+			return err
 		}
 		intent = ready
 	}
@@ -146,6 +145,9 @@ func (s *Service) expireIdleBlobIntent(ctx context.Context, intent tasks.BlobInt
 		return err
 	}
 	if intent.ProtectionSessionID != "" {
+		if s.gate == nil {
+			return errors.New("write gate is unavailable")
+		}
 		_, active, sessionErr := s.gate.protectionSession(ctx, intent.ProtectionSessionID)
 		if sessionErr != nil {
 			return sessionErr
@@ -153,11 +155,11 @@ func (s *Service) expireIdleBlobIntent(ctx context.Context, intent tasks.BlobInt
 		if active {
 			return nil
 		}
-		if err := s.records.ClearBlobIntentProtectionSession(ctx, intent.ID, intent.ProtectionSessionID); err != nil {
+		if err := s.gate.confirmInactiveProtectionSessionReleased(ctx, intent.ProtectionSessionID, "", ""); err != nil {
 			return err
 		}
 	}
-	_, expired, err := s.records.ExpireBlobIntent(ctx, intent.ID, now)
+	_, expired, err := s.records.ExpireBlobIntent(ctx, intent, now)
 	if err != nil {
 		return err
 	}

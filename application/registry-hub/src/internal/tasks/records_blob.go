@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"registry-hub/internal/storage"
-	"time"
 )
 
 func (r *Records) EnsureBlobIntent(ctx context.Context, identity BlobIdentity, generation uint64, demandID string) (BlobIntent, bool, error) {
@@ -179,16 +178,7 @@ func (r *Records) SetBlobIntentReady(ctx context.Context, id, mediaType, dataVer
 				return BlobIntent{}, errors.New("blob intent is not waiting for a cache object")
 			}
 		}
-		previousState := intent.State
-		intent.CacheVersion = dataVersion
-		intent.ActualSize = actualSize
-		intent.MediaType = mediaType
-		intent.State = IntentReady
-		intent.WakeAcknowledged = false
-		if previousState != IntentReady {
-			intent.LastProgressAt = time.Now().UTC()
-			intent.ExpiresAt = r.idleExpiry(intent.LastProgressAt)
-		}
+		r.markBlobIntentReady(&intent, mediaType, dataVersion, actualSize)
 		if err := r.SaveBlobIntent(ctx, &intent); errors.Is(err, storage.ErrConditionFailed) {
 			continue
 		} else if errors.Is(err, storage.ErrUnknownCommit) {

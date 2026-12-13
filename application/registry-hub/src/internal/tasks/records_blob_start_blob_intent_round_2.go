@@ -26,12 +26,13 @@ func (r *Records) StartBlobIntentRound(ctx context.Context, id string) (BlobInte
 		if err != nil {
 			return BlobIntent{}, err
 		}
-		if latest.ID != current.ID {
-			if blobIntentActive(latest.State) {
-				return latest, nil
-			}
-			current = latest
+		if latest.Identity != current.Identity {
+			return BlobIntent{}, errors.New("blob intent index identity mismatch")
 		}
+		if latest.ID != current.ID && blobIntentActive(latest.State) {
+			return latest, nil
+		}
+		current = latest
 		if blobIntentActive(current.State) && current.State != IntentVerified {
 			return current, nil
 		}
