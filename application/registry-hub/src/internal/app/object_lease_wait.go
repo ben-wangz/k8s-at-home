@@ -121,46 +121,102 @@ func (s *Service) pollObjectLeaseWait(ctx context.Context, key string) error {
 }
 
 func (s *Service) runObjectLeaseWakes(ctx context.Context) {
-	ticker := time.NewTicker(5 * time.Second)
+	s.runObjectLeaseWakeLoop(ctx, 5*time.Second, s.pollObjectLeaseWakes)
+}
+
+type objectLeaseWakeCursor struct {
+	resource string
+	after    string
+}
+
+func (s *Service) runObjectLeaseWakeLoop(ctx context.Context, fallback time.Duration, poll func(context.Context, string, string) (string, bool)) {
+	ticker := time.NewTicker(fallback)
 	defer ticker.Stop()
+	timer := time.NewTimer(0)
+	timer.Stop()
+	defer timer.Stop()
+	var ready <-chan time.Time
+	const maxDirected = 256
+	var pending []objectLeaseWakeCursor
 	var after string
 	for ctx.Err() == nil {
 		select {
 		case <-ctx.Done():
 			return
 		case resource := <-s.objectLeaseWakes:
-			s.pollObjectLeaseWakes(ctx, objectLeaseResourcePrefix(resource), "")
+			if len(pending) < maxDirected && !hasInitialObjectLeaseWake(pending, resource) {
+				pending = append(pending, objectLeaseWakeCursor{resource: resource})
+			}
+			if ready == nil {
+				timer.Reset(0)
+				ready = timer.C
+			}
+		case <-ready:
+			work := pending[0]
+			pending = pending[1:]
+			next, deferred := poll(ctx, objectLeaseResourcePrefix(work.resource), work.after)
+			if deferred || next != "" {
+				pending = append(pending, objectLeaseWakeCursor{resource: work.resource, after: next})
+			}
+			ready = nil
+			if len(pending) != 0 {
+				delay := time.Duration(0)
+				if deferred {
+					delay = 100 * time.Millisecond
+				}
+				timer.Reset(delay)
+				ready = timer.C
+			}
 		case <-ticker.C:
-			after = s.pollObjectLeaseWakes(ctx, objectLeaseWaitPrefix, after)
+			after, _ = poll(ctx, objectLeaseWaitPrefix, after)
 		}
 	}
 }
 
-func (s *Service) pollObjectLeaseWakes(ctx context.Context, prefix, after string) string {
-	if s.recoveryBlocked() {
-		return after
+func hasInitialObjectLeaseWake(pending []objectLeaseWakeCursor, resource string) bool {
+	for _, work := range pending {
+		if work.resource == resource && work.after == "" {
+			return true
+		}
 	}
-	unit, release, admitted := s.beginBackgroundUnit(ctx, "object_lease_wake", 2*time.Second)
+	return false
+}
+
+func (s *Service) pollObjectLeaseWakes(ctx context.Context, prefix, after string) (string, bool) {
+	if s.recoveryBlocked() {
+		return after, true
+	}
+	const kind = "object_lease_wake"
+	unit, release, admitted := s.beginAdmittedUnit(ctx, kind, 2*time.Second, func(admission context.Context) (func(), bool) {
+		bounded, cancel := context.WithTimeout(admission, 250*time.Millisecond)
+		defer cancel()
+		return s.backgroundKindBudget(bounded, kind)
+	})
 	if !admitted {
-		return after
+		return after, true
 	}
 	defer release()
-	entries, err := storage.ScanAfter(unit, s.store, prefix, after, 32)
+	const pageSize = 32
+	entries, err := storage.ScanAfter(unit, s.store, prefix, after, pageSize)
 	if err != nil {
 		s.backgroundEvent("object_lease_wake", "scan_deferred", err)
-		return after
+		return after, true
 	}
 	for _, entry := range entries {
 		if unit.Err() != nil {
-			return after
+			return after, true
 		}
-		after = entry.Key
-		if err := s.pollObjectLeaseWait(unit, entry.Key); err != nil {
+		err := s.pollObjectLeaseWait(unit, entry.Key)
+		if unit.Err() != nil {
+			return after, true
+		}
+		if err != nil {
 			s.backgroundEvent("object_lease_wake", "wake_deferred", err)
 		}
+		after = entry.Key
 	}
-	if len(entries) < 32 {
-		return ""
+	if len(entries) < pageSize {
+		return "", false
 	}
-	return after
+	return after, false
 }
