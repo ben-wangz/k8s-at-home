@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-func (s *Service) processBackgroundJob(ctx, unitCtx, pollUnit context.Context, cancelPoll func(), holder lease.Lease, q workqueue.Queue, job *workqueue.Job, step backgroundStep) (err error, proceed bool) {
+func (s *Service) processBackgroundJob(ctx, unitCtx, pollUnit context.Context, cancelPoll func(), holder lease.Lease, q workqueue.Queue, job *workqueue.Job, step backgroundStep) (err error, proceed, healthy bool) {
 	kind := job.Kind
 	if job.State == "running" {
 		job.PreviousLeaseOwner = job.LeaseOwner
@@ -41,7 +41,7 @@ func (s *Service) processBackgroundJob(ctx, unitCtx, pollUnit context.Context, c
 		guarded := inventory.WithWriteGuard(unitCtx, func(ctx context.Context) error { return q.Validate(ctx, claimed) })
 		progress, done, processErr := step(guarded, job)
 		if !s.resumeDownloadCleanupForCheckpoint(ctx, unitCtx, job.LeaseUntil) {
-			return nil, false
+			return nil, false, false
 		}
 		processErr = s.dependencyResult(processErr)
 		job.ExecutionDurationSeconds = time.Since(started).Seconds()
@@ -71,7 +71,8 @@ func (s *Service) processBackgroundJob(ctx, unitCtx, pollUnit context.Context, c
 		finishCtx = inventory.WithWriteGuard(finishCtx, func(ctx context.Context) error { return lease.NewManager(s.store).Validate(ctx, holder) })
 		err = s.finishBackgroundJob(finishCtx, q, job, progress, done, processErr)
 		finishCancel()
-		if kind == "notify" && err == nil && !done && processErr == nil {
+		healthy = err == nil && processErr == nil
+		if kind == "notify" && healthy && !done {
 			s.backgroundEvent(kind, "advanced", nil)
 		}
 		if _, wait := workqueue.Dependency(processErr); wait {
@@ -89,5 +90,5 @@ func (s *Service) processBackgroundJob(ctx, unitCtx, pollUnit context.Context, c
 	} else if !errors.Is(claimErr, storage.ErrConditionFailed) {
 		err = claimErr
 	}
-	return err, true
+	return err, true, healthy
 }

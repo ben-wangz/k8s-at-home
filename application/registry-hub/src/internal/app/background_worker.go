@@ -24,6 +24,7 @@ func (s *Service) runBackgroundQueueLeader(ctx context.Context, holder lease.Lea
 	nextRound := time.Time{}
 	idleDelay := time.Duration(0)
 	idleQueue := false
+	immediate := false
 	notifyRepairAt := time.Time{}
 	var notifyScan workqueue.NotificationScan
 	initial, initialCancel, admitted := s.beginSweepInitialization(ctx, kind)
@@ -40,7 +41,8 @@ func (s *Service) runBackgroundQueueLeader(ctx context.Context, holder lease.Lea
 	}
 
 	for ctx.Err() == nil {
-		wake := s.waitForQueueTurn(ctx, kind, nextRound, nil)
+		wake := s.waitForQueueTurn(ctx, kind, nextRound, nil, immediate)
+		immediate = false
 		switch wake {
 		case cleanupStopped:
 			return
@@ -92,11 +94,15 @@ func (s *Service) runBackgroundQueueLeader(ctx context.Context, holder lease.Lea
 		}
 		if ok {
 			if err == nil {
-				var proceed bool
-				err, proceed = s.processBackgroundJob(ctx, unitCtx, pollUnit, cancelPoll, holder, q, &job, step)
+				var proceed, healthy bool
+				err, proceed, healthy = s.processBackgroundJob(ctx, unitCtx, pollUnit, cancelPoll, holder, q, &job, step)
 				if !proceed {
 					release()
 					return
+				}
+				if kind == "notify" && healthy {
+					notifyScan.RevisitHead()
+					immediate = true // The next unit acquires its own scheduler permit.
 				}
 				if kind != "notify" {
 					status.Add(job)
@@ -169,7 +175,7 @@ func (s *Service) runBackgroundQueueLeader(ctx context.Context, holder lease.Lea
 			nextRound = time.Now().Add(idleDelay)
 		}
 		if kind == "notify" {
-			nextRound, idleQueue = notificationQueueTurn(ok, notifyLookupErr, notifyScan, indexedDue, notifyRepairAt)
+			nextRound, idleQueue = notificationQueueTurn(ok, notifyLookupErr, &notifyScan, indexedDue, notifyRepairAt)
 		}
 		release()
 		s.observeQueueDependency(kind)

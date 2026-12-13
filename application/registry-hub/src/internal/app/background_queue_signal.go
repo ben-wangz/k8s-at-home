@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-func (s *Service) waitForQueueTurn(ctx context.Context, kind string, next time.Time, poll <-chan time.Time) cleanupWake {
+func (s *Service) waitForQueueTurn(ctx context.Context, kind string, next time.Time, poll <-chan time.Time, immediate bool) cleanupWake {
 	wake := s.backgroundReady[kind]
 	if scheduledCleanupKind(kind) {
 		return s.waitForCleanup(ctx, kind, next, wake, nil)
@@ -19,6 +19,17 @@ func (s *Service) waitForQueueTurn(ctx context.Context, kind string, next time.T
 			return cleanupDue
 		case <-wake:
 			return cleanupSourceWake
+		}
+	}
+	if immediate {
+		if ctx.Err() != nil {
+			return cleanupStopped
+		}
+		select {
+		case <-wake:
+			return cleanupSourceWake
+		default:
+			return cleanupDue
 		}
 	}
 	timer := time.NewTimer(max(200*time.Millisecond, time.Until(next)))

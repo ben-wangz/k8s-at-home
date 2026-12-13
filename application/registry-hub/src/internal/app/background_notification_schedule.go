@@ -56,7 +56,7 @@ func (s *Service) recordNotificationScanIssue(status *workqueue.Status, scan wor
 	}
 }
 
-func notificationQueueTurn(found bool, err error, scan workqueue.NotificationScan, due, repair time.Time) (time.Time, bool) {
+func notificationQueueTurn(found bool, err error, scan *workqueue.NotificationScan, due, repair time.Time) (time.Time, bool) {
 	now := time.Now()
 	switch {
 	case found:

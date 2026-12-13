@@ -127,7 +127,7 @@ func (s *Service) runMaintenanceLeader(ctx context.Context, holder lease.Lease, 
 		if state.Next.After(nextTurn) {
 			nextTurn = state.Next
 		}
-		if s.waitForQueueTurn(ctx, kind, nextTurn, pollTicks) == cleanupStopped {
+		if s.waitForQueueTurn(ctx, kind, nextTurn, pollTicks, false) == cleanupStopped {
 			return
 		}
 		nextTurn = time.Now().Add(interval)

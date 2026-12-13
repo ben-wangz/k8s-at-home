@@ -105,48 +105,62 @@ func (q Queue) removeNotificationSchedule(ctx context.Context, entry storage.Ent
 
 type NotificationScan struct {
 	after      string
+	entries    []storage.Entry
 	SkippedKey string
 	SkippedErr error
 }
 
-func (scan NotificationScan) More() bool { return scan.after != "" }
+func (scan *NotificationScan) More() bool { return len(scan.entries) > 0 || scan.after != "" }
+
+// RevisitHead checks for earlier inserts after the current page (at most 32 entries).
+// Rewind after a durable advance so a page of failing jobs can still be skipped.
+func (scan *NotificationScan) RevisitHead() { scan.after = "" }
 
 func (q Queue) NextNotification(ctx context.Context, now time.Time, scan *NotificationScan) (Job, time.Time, error) {
 	const pageSize = 32
 	scan.SkippedKey, scan.SkippedErr = "", nil
-	for page := 0; page < 4; page++ {
-		entries, err := storage.ScanAfter(ctx, q.Store, notificationSchedulePrefix, scan.after, pageSize)
-		if err != nil {
+	for pages := 0; ; {
+		if err := ctx.Err(); err != nil {
 			return Job{}, time.Time{}, err
 		}
-		for _, entry := range entries {
-			if err := ctx.Err(); err != nil {
+		if len(scan.entries) == 0 {
+			if pages == 4 {
+				return Job{}, time.Time{}, nil
+			}
+			entries, err := storage.ScanAfter(ctx, q.Store, notificationSchedulePrefix, scan.after, pageSize)
+			if err != nil {
 				return Job{}, time.Time{}, err
 			}
+			pages++
+			scan.entries, scan.after = entries, ""
+			if len(entries) == pageSize {
+				scan.after = entries[len(entries)-1].Key
+			}
+		}
+		for len(scan.entries) > 0 && ctx.Err() == nil {
+			entry := scan.entries[0]
 			readCtx, cancel := context.WithTimeout(ctx, time.Second)
 			job, scheduledAt, err := q.readNotificationSchedule(readCtx, entry)
 			cancel()
 			if ctx.Err() != nil {
-				return Job{}, time.Time{}, ctx.Err()
+				break // Retry this entry at the next admitted unit.
 			}
+			scan.entries = scan.entries[1:]
 			if err != nil && scan.SkippedErr == nil {
 				scan.SkippedKey, scan.SkippedErr = entry.Key, err
 			}
 			if job.ID != "" {
-				scan.after = ""
 				if scheduledAt.After(now) {
+					scan.entries, scan.after = nil, ""
 					return Job{}, scheduledAt, nil
 				}
 				return job, time.Time{}, nil
 			}
-			scan.after = entry.Key
 		}
-		if len(entries) < pageSize {
-			scan.after = ""
-			break
+		if ctx.Err() != nil || scan.after == "" {
+			return Job{}, time.Time{}, ctx.Err()
 		}
 	}
-	return Job{}, time.Time{}, nil
 }
 
 func (q Queue) readNotificationSchedule(ctx context.Context, entry storage.Entry) (Job, time.Time, error) {
