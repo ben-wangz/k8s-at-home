@@ -52,12 +52,14 @@ func (q Queue) save(ctx context.Context, job *Job) error {
 		encoded, _ := json.Marshal(actual)
 		if readErr == nil && bytes.Equal(encoded, data) {
 			job.Version = actual.Version
+			q.updateNotificationSchedule(ctx, job)
 			return nil
 		}
 		return errors.Join(err, readErr)
 	}
 	if err == nil {
 		job.Version = entry.Version
+		q.updateNotificationSchedule(ctx, job)
 	}
 	return err
 }

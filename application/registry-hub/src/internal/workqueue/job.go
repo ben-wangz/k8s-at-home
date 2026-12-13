@@ -50,5 +50,6 @@ type Job struct {
 	ErrorClass               string              `json:"errorClass,omitempty"`
 	Phase                    int                 `json:"phase"`
 	ErrorPhase               int                 `json:"errorPhase"`
-	Version                  string              `json:"-"`
+	scheduleKey              string
+	Version                  string `json:"-"`
 }

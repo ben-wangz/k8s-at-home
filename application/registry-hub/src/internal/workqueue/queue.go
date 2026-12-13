@@ -63,6 +63,7 @@ func (q Queue) Enqueue(ctx context.Context, kind, source string, payload any, ob
 	entry, err := q.Store.Put(withOrdinaryTransition(ctx), Key(kind, job.ID), bytes.NewReader(encoded), int64(len(encoded)), storage.PutOptions{IfAbsent: true})
 	if err == nil {
 		job.Version = entry.Version
+		q.updateNotificationSchedule(ctx, &job)
 		q.notifyRunnable(job)
 		return job, nil
 	}
@@ -94,6 +95,7 @@ func (q Queue) Read(ctx context.Context, kind, id string) (Job, error) {
 		err = storage.ErrCorruptObject
 	}
 	job.Version = version
+	job.scheduleKey = job.notificationScheduleKey()
 	return job, err
 }
 

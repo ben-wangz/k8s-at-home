@@ -36,6 +36,11 @@ func (s *Service) notificationChild(ctx context.Context, parent *workqueue.Job, 
 	}
 	switch child.State {
 	case "done":
+		if p.WaitingWorkID == child.ID {
+			if entry, err := s.store.Head(ctx, notificationWaitKey(child.ID)); err == nil && inventory.ValidateWriteGuard(ctx) == nil {
+				_ = s.store.DeleteIfMatch(ctx, entry.Key, entry.Version)
+			}
+		}
 		p.ConfirmedTargets++
 		p.WaitingWorkID = ""
 		return nil

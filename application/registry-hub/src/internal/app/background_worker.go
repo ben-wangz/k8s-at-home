@@ -24,6 +24,7 @@ func (s *Service) runBackgroundQueueLeader(ctx context.Context, holder lease.Lea
 	nextRound := time.Time{}
 	idleDelay := time.Duration(0)
 	idleQueue := false
+	notifyRepairAt := time.Time{}
 	initial, initialCancel, admitted := s.beginSweepInitialization(ctx, kind)
 	if !admitted {
 		return
@@ -58,85 +59,41 @@ func (s *Service) runBackgroundQueueLeader(ctx context.Context, holder lease.Lea
 		unitCtx = inventory.WithWriteGuard(unitCtx, func(ctx context.Context) error { return lease.NewManager(s.store).Validate(ctx, holder) })
 		pollUnit, cancelPoll := downloadCleanupSharedContext(unitCtx, "cleanup_poll")
 		pollCtx := context.WithValue(pollUnit, storagePurposeKey{}, "queue_poll")
-		entry, ok, err := cursor.Peek(pollCtx, s.store, workqueue.Prefix+"jobs/"+kind+"/", 32)
-		if err == nil && ok {
-			id := strings.TrimSuffix(entry.Key[strings.LastIndex(entry.Key, "/")+1:], ".json")
-			var job workqueue.Job
-			job, err = q.Read(pollUnit, kind, id)
+		var entry storage.Entry
+		var job workqueue.Job
+		var indexedDue time.Time
+		var ok bool
+		var err error
+		if kind == "notify" {
+			if !time.Now().Before(notifyRepairAt) {
+				if repairErr := s.repairNotificationQueue(pollCtx, q, &cursor, &status); repairErr != nil {
+					scanFailed = true
+					s.backgroundEvent(kind, "index_repair_deferred", repairErr)
+				}
+			}
+			job, indexedDue, err = q.NextNotification(pollCtx, time.Now())
+			ok = job.ID != ""
+			if ok {
+				entry.Key = workqueue.Key(kind, job.ID)
+			}
+		} else {
+			entry, ok, err = cursor.Peek(pollCtx, s.store, workqueue.Prefix+"jobs/"+kind+"/", 32)
+			if err == nil && ok {
+				id := strings.TrimSuffix(entry.Key[strings.LastIndex(entry.Key, "/")+1:], ".json")
+				job, err = q.Read(pollUnit, kind, id)
+			}
+		}
+		if ok {
 			if err == nil {
-				if job.State == "running" {
-					job.PreviousLeaseOwner = job.LeaseOwner
+				var proceed bool
+				err, proceed = s.processBackgroundJob(ctx, unitCtx, pollUnit, cancelPoll, holder, q, &job, step)
+				if !proceed {
+					release()
+					return
 				}
-				job.LeaseOwner = s.instanceID
-				if timing, ok := unitCtx.Value(diagnosticContextKey{}).(backgroundDiagnosticContext); ok {
-					job.RunID, job.AdmissionWaitSeconds, job.ExecutionBudgetSeconds = timing.RunID, timing.Admission, timing.Budget
+				if kind != "notify" {
+					status.Add(job)
 				}
-				waiting, waitErr := s.prepareQueueDependency(pollUnit, q, &job)
-				if waitErr != nil || waiting {
-					err = waitErr
-				} else if job.State == "done" {
-					err = q.Archive(pollUnit, job)
-				} else if claimed, claimErr := q.ClaimFor(pollUnit, job, queueClaimDuration(unitCtx, kind)); claimErr == nil {
-					cancelPoll()
-					job = claimed
-					if timing, ok := unitCtx.Value(diagnosticContextKey{}).(backgroundDiagnosticContext); ok {
-						timing.WorkID, timing.AttemptID = job.ID, job.AttemptID
-						unitCtx = context.WithValue(unitCtx, diagnosticContextKey{}, timing)
-					}
-					unitCtx = context.WithValue(unitCtx, storageOperationIDKey{}, job.ID)
-					started := time.Now()
-					if s.metrics != nil && claimed.Fence == 1 {
-						if !job.EnqueuedAt.IsZero() {
-							s.metrics.backgroundWait.WithLabelValues(kind).Observe(max(0, time.Since(job.EnqueuedAt).Seconds()))
-						}
-					}
-					guarded := inventory.WithWriteGuard(unitCtx, func(ctx context.Context) error { return q.Validate(ctx, claimed) })
-					progress, done, processErr := step(guarded, &job)
-					if !s.resumeDownloadCleanupForCheckpoint(ctx, unitCtx, job.LeaseUntil) {
-						release()
-						return
-					}
-					processErr = s.dependencyResult(processErr)
-					job.ExecutionDurationSeconds = time.Since(started).Seconds()
-					if timing, ok := unitCtx.Value(diagnosticContextKey{}).(backgroundDiagnosticContext); ok {
-						job.RunID, job.AdmissionWaitSeconds, job.ExecutionBudgetSeconds = timing.RunID, timing.Admission, timing.Budget
-						job.TimeoutScope = "unknown"
-						if processErr != nil && unitCtx.Err() != nil {
-							job.TimeoutScope = timing.Scope
-						}
-					}
-					if s.metrics != nil {
-						result := "yield"
-						if done {
-							result = "completed"
-						}
-						if _, wait := workqueue.Dependency(processErr); wait {
-							result = "waiting_dependency"
-						} else if processErr != nil {
-							result = "error"
-						}
-						s.metrics.backgroundDuration.WithLabelValues(kind, result).Observe(time.Since(started).Seconds())
-					}
-					finishCtx, finishCancel := s.backgroundCheckpoint(ctx, kind)
-					finishCtx = inventory.WithWriteGuard(finishCtx, func(ctx context.Context) error { return lease.NewManager(s.store).Validate(ctx, holder) })
-					err = s.finishBackgroundJob(finishCtx, q, &job, progress, done, processErr)
-					finishCancel()
-					if _, wait := workqueue.Dependency(processErr); wait {
-						s.backgroundEvent(kind, "waiting_dependency", nil)
-					} else if processErr != nil {
-						event := "retry"
-						if job.State == "failed" {
-							event = "permanent_failure"
-						}
-						s.backgroundEvent(kind, event, processErr)
-					} else if done && err == nil {
-						s.backgroundEvent(kind, "completed", nil)
-						s.inventoryDirty.Store(true)
-					}
-				} else if !errors.Is(claimErr, storage.ErrConditionFailed) {
-					err = claimErr
-				}
-				status.Add(job)
 				if kind == "download_cleanup" && job.State != "done" {
 					var payload downloadCleanupWork
 					if json.Unmarshal(job.Payload, &payload) == nil {
@@ -145,7 +102,9 @@ func (s *Service) runBackgroundQueueLeader(ctx context.Context, holder lease.Lea
 				}
 			}
 			// A corrupt entity must not prevent the rest of the queue from progressing.
-			cursor.Advance()
+			if kind != "notify" {
+				cursor.Advance()
+			}
 		}
 		cancelPoll()
 		if err != nil {
@@ -190,6 +149,9 @@ func (s *Service) runBackgroundQueueLeader(ctx context.Context, holder lease.Lea
 			lastSave = time.Now()
 		}
 		if cursor.Done {
+			if kind == "notify" {
+				notifyRepairAt = time.Now().Add(time.Minute)
+			}
 			if kind == "inventory" {
 				s.projectionBacklog.Store(status.Counts["pending"]+status.Counts["running"]+status.Counts["retry_wait"]+status.Counts["waiting_dependency"]+status.Counts["failed"] >= 10000)
 			}
@@ -198,6 +160,13 @@ func (s *Service) runBackgroundQueueLeader(ctx context.Context, holder lease.Lea
 			cursor, status = inventory.Cursor{}, workqueue.NewStatus(time.Now().UTC())
 			scanFailed = false
 			nextRound = time.Now().Add(idleDelay)
+		}
+		if kind == "notify" {
+			if ok || !time.Now().Before(notifyRepairAt) {
+				nextRound, idleQueue = time.Time{}, false
+			} else {
+				nextRound, idleQueue = nextNotificationPoll(time.Now(), indexedDue, notifyRepairAt), true
+			}
 		}
 		release()
 		s.observeQueueDependency(kind)

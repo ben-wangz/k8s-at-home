@@ -54,6 +54,15 @@ func notificationSource(intent tasks.BlobIntent, excluded string) string {
 }
 
 func (s *Service) notificationStep(ctx context.Context, job *workqueue.Job) (any, bool, error) {
+	return s.advanceNotification(ctx, job, 1)
+}
+
+func (s *Service) notificationBatch(ctx context.Context, job *workqueue.Job) (any, bool, error) {
+	return s.advanceNotification(ctx, job, 16)
+}
+
+func (s *Service) advanceNotification(ctx context.Context, job *workqueue.Job, steps int) (any, bool, error) {
+	deadline := time.Now().Add(200 * time.Millisecond)
 	var source blobNotification
 	var p notificationProgress
 	if json.Unmarshal(job.Payload, &source) != nil || len(job.Progress) > 0 && json.Unmarshal(job.Progress, &p) != nil || p.Phase < 0 || p.Phase > 4 {
@@ -71,16 +80,29 @@ func (s *Service) notificationStep(ctx context.Context, job *workqueue.Job) (any
 		job.Superseded = true
 		return p, true, nil
 	}
-	if p.Phase == 4 {
-		if current.WakeAcknowledged {
-			return p, true, nil
-		}
-		if err := (workqueue.Queue{Store: s.store}).Validate(ctx, *job); err != nil {
+	for i := 0; i < steps && (i == 0 || time.Now().Before(deadline)); i++ {
+		if err := ctx.Err(); err != nil {
 			return p, false, err
 		}
+		done, err := s.advanceNotificationCursor(ctx, job, &p, source, &current)
+		if done || err != nil {
+			return p, done, err
+		}
+	}
+	return p, false, nil
+}
+
+func (s *Service) advanceNotificationCursor(ctx context.Context, job *workqueue.Job, p *notificationProgress, source blobNotification, current *tasks.BlobIntent) (bool, error) {
+	if p.Phase == 4 {
+		if current.WakeAcknowledged {
+			return true, nil
+		}
+		if err := (workqueue.Queue{Store: s.store}).Validate(ctx, *job); err != nil {
+			return false, err
+		}
 		current.WakeAcknowledged = true
-		err := s.records.SaveBlobIntent(ctx, &current)
-		return p, err == nil, err
+		err := s.records.SaveBlobIntent(ctx, current)
+		return err == nil, err
 	}
 	prefix := "solidification/blobs/owners/" + source.IntentID + "/"
 	if p.Phase%2 == 1 {
@@ -90,7 +112,7 @@ func (s *Service) notificationStep(ctx context.Context, job *workqueue.Job) (any
 	}
 	entry, ok, err := p.Cursor.Peek(ctx, s.store, prefix, 32)
 	if err != nil {
-		return p, false, err
+		return false, err
 	}
 	if ok {
 		rootID, err := s.notificationRoot(ctx, entry.Key, source, p.Phase%2)
@@ -98,14 +120,14 @@ func (s *Service) notificationStep(ctx context.Context, job *workqueue.Job) (any
 			rootID, err = "", nil
 		}
 		if err != nil {
-			return p, false, err
+			return false, err
 		}
 		if rootID != "" && rootID != source.ExcludedRootID {
-			if err := s.markRootDependencyChanged(ctx, rootID, current); err != nil {
-				return p, false, err
+			if err := s.markRootDependencyChanged(ctx, rootID, *current); err != nil {
+				return false, err
 			}
-			if err := s.notificationChild(ctx, job, &p, rootID); err != nil {
-				return p, false, err
+			if err := s.notificationChild(ctx, job, p, rootID); err != nil {
+				return false, err
 			}
 		}
 		p.Cursor.Advance()
@@ -114,7 +136,7 @@ func (s *Service) notificationStep(ctx context.Context, job *workqueue.Job) (any
 		p.Cursor = inventory.Cursor{}
 		p.Phase++
 	}
-	return p, false, nil
+	return false, nil
 }
 
 func (s *Service) notificationRoot(ctx context.Context, key string, source blobNotification, phase int) (string, error) {
