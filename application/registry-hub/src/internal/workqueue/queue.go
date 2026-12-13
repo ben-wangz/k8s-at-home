@@ -41,7 +41,7 @@ func (q Queue) Enqueue(ctx context.Context, kind, source string, payload any, ob
 	job := Job{SchemaVersion: 1, ID: ID(kind, source), Kind: kind, Payload: data, State: "pending", CreatedAt: observed, EnqueuedAt: now, ProgressAt: now, RunnableAt: now}
 	diagnostics.Record(&job.DiagnosticOutbox, diagnostics.Event{Component: "background", Operation: kind, EntityID: job.ID, WorkID: job.ID, WorkKind: kind, Stage: "enqueue", Result: "pending", OccurredAt: now})
 	if receipt, _, readErr := inventory.Read[Job](ctx, q.Store, ReceiptKey(kind, job.ID)); readErr == nil {
-		if !bytes.Equal(receipt.Payload, data) {
+		if !validJobIdentity(receipt, kind, job.ID) || receipt.State != "done" || !bytes.Equal(receipt.Payload, data) {
 			return Job{}, storage.ErrCorruptObject
 		}
 		return receipt, nil
@@ -90,11 +90,15 @@ func (q Queue) Read(ctx context.Context, kind, id string) (Job, error) {
 	if errors.Is(err, storage.ErrNotFound) {
 		job, version, err = inventory.Read[Job](ctx, q.Store, ReceiptKey(kind, id))
 	}
-	if err == nil && (job.SchemaVersion != 1 || job.ID != id || job.Kind != kind || job.CreatedAt.IsZero()) {
+	if err == nil && !validJobIdentity(job, kind, id) {
 		err = storage.ErrCorruptObject
 	}
 	job.Version = version
 	return job, err
+}
+
+func validJobIdentity(job Job, kind, id string) bool {
+	return job.SchemaVersion == 1 && job.ID == id && job.Kind == kind && !job.CreatedAt.IsZero()
 }
 
 func (q Queue) Claim(ctx context.Context, job Job) (Job, error) {
@@ -200,6 +204,9 @@ func (q Queue) Finish(ctx context.Context, job *Job, progress any, done bool, ca
 		}
 		if errors.Is(cause, ErrSourceMissing) {
 			job.State, job.ErrorClass = "failed", "source_missing"
+		}
+		if errors.Is(cause, ErrDependencyFailed) {
+			job.State, job.ErrorClass = "failed", "dependency_failed"
 		}
 		delay := min(time.Second*time.Duration(1<<min(job.RetryCount-1, 8)), 5*time.Minute)
 		job.NextAttemptAt = time.Now().UTC().Add(delay + time.Duration(time.Now().UnixNano()%int64(delay/4+1)))

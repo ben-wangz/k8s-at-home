@@ -119,7 +119,7 @@ func (s *Service) runBackgroundQueueLeader(ctx context.Context, holder lease.Lea
 					}
 					finishCtx, finishCancel := s.backgroundCheckpoint(ctx, kind)
 					finishCtx = inventory.WithWriteGuard(finishCtx, func(ctx context.Context) error { return lease.NewManager(s.store).Validate(ctx, holder) })
-					err = q.Finish(finishCtx, &job, progress, done, processErr)
+					err = s.finishBackgroundJob(finishCtx, q, &job, progress, done, processErr)
 					finishCancel()
 					if _, wait := workqueue.Dependency(processErr); wait {
 						s.backgroundEvent(kind, "waiting_dependency", nil)

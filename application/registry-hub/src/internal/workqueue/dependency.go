@@ -2,8 +2,11 @@ package workqueue
 
 import (
 	"context"
+	"errors"
 	"time"
 )
+
+var ErrDependencyFailed = errors.New("background dependency permanently failed")
 
 type DependencyWait struct {
 	Reason     string
@@ -76,5 +79,9 @@ func (q Queue) ResumeDependency(ctx context.Context, job *Job) error {
 	}
 	job.WaitReason, job.DependencyGeneration, job.ResponsibleWorkID, job.ResponsibleWorkKind = "", "", "", ""
 	job.NextAttemptAt, job.RunnableAt = time.Time{}, time.Now().UTC()
-	return q.save(ctx, job)
+	if err := q.save(ctx, job); err != nil {
+		return err
+	}
+	q.notifyRunnable(*job)
+	return nil
 }

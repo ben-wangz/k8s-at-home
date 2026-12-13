@@ -56,7 +56,7 @@ func notificationSource(intent tasks.BlobIntent, excluded string) string {
 func (s *Service) notificationStep(ctx context.Context, job *workqueue.Job) (any, bool, error) {
 	var source blobNotification
 	var p notificationProgress
-	if json.Unmarshal(job.Payload, &source) != nil || len(job.Progress) > 0 && json.Unmarshal(job.Progress, &p) != nil {
+	if json.Unmarshal(job.Payload, &source) != nil || len(job.Progress) > 0 && json.Unmarshal(job.Progress, &p) != nil || p.Phase < 0 || p.Phase > 4 {
 		return p, false, storage.ErrCorruptObject
 	}
 	current, err := s.records.GetBlobIntent(ctx, source.IntentID)
@@ -67,7 +67,7 @@ func (s *Service) notificationStep(ctx context.Context, job *workqueue.Job) (any
 	if err != nil {
 		return p, false, err
 	}
-	if current.DemandRevision != source.DemandRevision || current.State != source.State || current.CacheVersion != source.CacheVersion || current.Generation != source.Generation {
+	if !notificationMatches(source, current) || current.Identity != source.Identity {
 		job.Superseded = true
 		return p, true, nil
 	}
@@ -79,7 +79,8 @@ func (s *Service) notificationStep(ctx context.Context, job *workqueue.Job) (any
 			return p, false, err
 		}
 		current.WakeAcknowledged = true
-		return p, true, s.records.SaveBlobIntent(ctx, &current)
+		err := s.records.SaveBlobIntent(ctx, &current)
+		return p, err == nil, err
 	}
 	prefix := "solidification/blobs/owners/" + source.IntentID + "/"
 	if p.Phase%2 == 1 {
@@ -103,28 +104,7 @@ func (s *Service) notificationStep(ctx context.Context, job *workqueue.Job) (any
 			if err := s.markRootDependencyChanged(ctx, rootID, current); err != nil {
 				return p, false, err
 			}
-			childID := workqueue.ID("wake_root", job.ID+"/"+rootID)
-			q := s.backgroundQueue()
-			if p.Phase < 2 {
-				_, err = q.Enqueue(ctx, "wake_root", job.ID+"/"+rootID, rootID, job.CreatedAt)
-			} else {
-				child, readErr := q.Read(ctx, "wake_root", childID)
-				if errors.Is(readErr, storage.ErrNotFound) {
-					_, err = q.Enqueue(ctx, "wake_root", job.ID+"/"+rootID, rootID, job.CreatedAt)
-					return p, false, err
-				}
-				err = readErr
-				if err == nil && child.State != "done" {
-					p.WaitingWorkID = child.ID
-					job.WaitReason, job.ResponsibleWorkKind, job.ResponsibleWorkID = "dependency_notification", "wake_root", child.ID
-					return p, false, nil
-				}
-				if err == nil {
-					p.ConfirmedTargets++
-					p.WaitingWorkID = ""
-				}
-			}
-			if err != nil {
+			if err := s.notificationChild(ctx, job, &p, rootID); err != nil {
 				return p, false, err
 			}
 		}
