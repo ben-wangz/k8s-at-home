@@ -10,7 +10,6 @@ import (
 	"registry-hub/internal/tasks"
 	"strconv"
 	"strings"
-	"time"
 )
 
 const objectLeaseWaitPrefix = "tasks/object-lease-waits/v1/"
@@ -31,13 +30,6 @@ func objectLeaseResourcePrefix(resource string) string {
 func objectLeaseWaitKey(task tasks.Task) string {
 	return objectLeaseResourcePrefix(task.WaitResourceKey) + inventory.ID(task.ID, task.RoundID, task.AttemptID,
 		strconv.FormatUint(task.Generation, 10), strconv.FormatUint(task.QuotaWakeRevision, 10), task.VerificationWorkID, task.ProtectionSessionID) + ".json"
-}
-
-func (s *Service) signalObjectLeaseRelease(resource string) {
-	select {
-	case s.objectLeaseWakes <- resource:
-	default:
-	}
 }
 
 func (s *Service) registerObjectLeaseWait(ctx context.Context, task tasks.Task) error {
@@ -71,11 +63,16 @@ func (s *Service) wakeObjectLeaseWaiter(ctx context.Context, task tasks.Task, ke
 		return nil
 	}
 	active, err := s.tasks.Leases().Active(ctx, task.WaitResourceKey)
-	if err != nil || active {
+	if err != nil {
 		return err
+	}
+	if active {
+		s.recordObjectLeaseWakeEntry(ctx, "deferred")
+		return nil
 	}
 	exit, err := s.gate.Enter(ctx)
 	if errors.Is(err, ErrWritesClosed) || errors.Is(err, ErrRecoveryBarrier) {
+		s.recordObjectLeaseWakeEntry(ctx, "deferred")
 		return nil
 	}
 	if err != nil {
@@ -85,7 +82,10 @@ func (s *Service) wakeObjectLeaseWaiter(ctx context.Context, task tasks.Task, ke
 	if err := inventory.ValidateWriteGuard(ctx); err != nil {
 		return err
 	}
-	if err := s.wakeReconciledTask(ctx, task); err != nil {
+	_, err = s.tasks.WakeMatchingObserved(ctx, task, func() { s.recordObjectLeaseWakeEntry(ctx, "transitioned") })
+	if errors.Is(err, storage.ErrConditionFailed) || errors.Is(err, storage.ErrNotFound) {
+		s.recordObjectLeaseWakeEntry(ctx, "stale")
+	} else if err != nil {
 		return err
 	}
 	return s.removeObjectLeaseWait(ctx, key, version)
@@ -115,108 +115,27 @@ func (s *Service) pollObjectLeaseWait(ctx context.Context, key string) error {
 		return err
 	}
 	if !isObjectLeaseWait(task) || task.WaitResourceKey != link.Resource || key != objectLeaseWaitKey(task) {
-		return s.removeObjectLeaseWait(ctx, key, version)
+		return s.removeStaleObjectLeaseWait(ctx, key, version)
 	}
 	return s.wakeObjectLeaseWaiter(ctx, task, key, version)
 }
 
-func (s *Service) runObjectLeaseWakes(ctx context.Context) {
-	s.runObjectLeaseWakeLoop(ctx, 5*time.Second, s.pollObjectLeaseWakes)
-}
-
-type objectLeaseWakeCursor struct {
-	resource string
-	after    string
-}
-
-func (s *Service) runObjectLeaseWakeLoop(ctx context.Context, fallback time.Duration, poll func(context.Context, string, string) (string, bool)) {
-	ticker := time.NewTicker(fallback)
-	defer ticker.Stop()
-	timer := time.NewTimer(0)
-	timer.Stop()
-	defer timer.Stop()
-	var ready <-chan time.Time
-	const maxDirected = 256
-	var pending []objectLeaseWakeCursor
-	var after string
-	for ctx.Err() == nil {
-		select {
-		case <-ctx.Done():
-			return
-		case resource := <-s.objectLeaseWakes:
-			if len(pending) < maxDirected && !hasInitialObjectLeaseWake(pending, resource) {
-				pending = append(pending, objectLeaseWakeCursor{resource: resource})
-			}
-			if ready == nil {
-				timer.Reset(0)
-				ready = timer.C
-			}
-		case <-ready:
-			work := pending[0]
-			pending = pending[1:]
-			next, deferred := poll(ctx, objectLeaseResourcePrefix(work.resource), work.after)
-			if deferred || next != "" {
-				pending = append(pending, objectLeaseWakeCursor{resource: work.resource, after: next})
-			}
-			ready = nil
-			if len(pending) != 0 {
-				delay := time.Duration(0)
-				if deferred {
-					delay = 100 * time.Millisecond
-				}
-				timer.Reset(delay)
-				ready = timer.C
-			}
-		case <-ticker.C:
-			after, _ = poll(ctx, objectLeaseWaitPrefix, after)
-		}
+func (s *Service) removeStaleObjectLeaseWait(ctx context.Context, key, version string) error {
+	s.recordObjectLeaseWakeEntry(ctx, "stale")
+	if s.recoveryBlocked() || s.gate == nil {
+		return nil
 	}
-}
-
-func hasInitialObjectLeaseWake(pending []objectLeaseWakeCursor, resource string) bool {
-	for _, work := range pending {
-		if work.resource == resource && work.after == "" {
-			return true
-		}
+	exit, err := s.gate.Enter(ctx)
+	if errors.Is(err, ErrWritesClosed) || errors.Is(err, ErrRecoveryBarrier) {
+		s.recordObjectLeaseWakeEntry(ctx, "deferred")
+		return nil
 	}
-	return false
-}
-
-func (s *Service) pollObjectLeaseWakes(ctx context.Context, prefix, after string) (string, bool) {
-	if s.recoveryBlocked() {
-		return after, true
-	}
-	const kind = "object_lease_wake"
-	unit, release, admitted := s.beginAdmittedUnit(ctx, kind, 2*time.Second, func(admission context.Context) (func(), bool) {
-		bounded, cancel := context.WithTimeout(admission, 250*time.Millisecond)
-		defer cancel()
-		return s.backgroundKindBudget(bounded, kind)
-	})
-	if !admitted {
-		return after, true
-	}
-	defer release()
-	const pageSize = 32
-	entries, err := storage.ScanAfter(unit, s.store, prefix, after, pageSize)
 	if err != nil {
-		s.backgroundEvent("object_lease_wake", "scan_deferred", err)
-		return after, true
+		return err
 	}
-	for _, entry := range entries {
-		if unit.Err() != nil {
-			return after, true
-		}
-		err := s.pollObjectLeaseWait(unit, entry.Key)
-		if unit.Err() != nil {
-			return after, true
-		}
-		if err != nil {
-			s.backgroundEvent("object_lease_wake", "wake_deferred", err)
-		}
-		after = entry.Key
+	defer exit()
+	if err := inventory.ValidateWriteGuard(ctx); err != nil {
+		return err
 	}
-	if len(entries) < pageSize {
-		return "", false
-	}
-	return after, false
+	return s.removeObjectLeaseWait(ctx, key, version)
 }

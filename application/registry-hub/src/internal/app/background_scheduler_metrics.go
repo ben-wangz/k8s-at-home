@@ -11,6 +11,12 @@ func (s *Service) registerBackgroundSchedulerMetrics() {
 		return
 	}
 	for class, name := range map[scheduler.Class]string{scheduler.Ordinary: "ordinary", scheduler.Cleanup: "cleanup"} {
+		for urgent, urgency := range map[bool]string{false: "normal", true: "urgent"} {
+			s.metrics.registry.MustRegister(prometheus.NewCounterFunc(prometheus.CounterOpts{
+				Name: "registry_hub_background_scheduler_grants_total", Help: "Committed shared scheduler grants after required resources are acquired.",
+				ConstLabels: prometheus.Labels{"class": name, "urgency": urgency},
+			}, func() float64 { return float64(s.backgroundScheduler.Grants(class, urgent)) }))
+		}
 		for _, metric := range []struct {
 			name, help string
 			value      func(scheduler.QueueStatus) float64

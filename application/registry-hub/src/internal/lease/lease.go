@@ -49,6 +49,7 @@ func NewManager(store storage.Store) *Manager {
 }
 
 func (m *Manager) Acquire(ctx context.Context, key, owner string, ttl time.Duration) (Lease, error) {
+	ctx = context.WithValue(ctx, operationKey{}, "lease_acquisition")
 	storageKey := "leases/" + key
 	for attempt := 0; attempt < 3; attempt++ {
 		previous, current, err := m.read(ctx, storageKey)
@@ -78,6 +79,7 @@ func (m *Manager) Acquire(ctx context.Context, key, owner string, ttl time.Durat
 }
 
 func (m *Manager) Renew(ctx context.Context, lease Lease, ttl time.Duration) (Lease, error) {
+	ctx = context.WithValue(ctx, operationKey{}, "lease_renewal")
 	previous, current, err := m.read(ctx, lease.Key)
 	if err != nil {
 		return Lease{}, err
@@ -123,6 +125,13 @@ func (m *Manager) Active(ctx context.Context, key string) (bool, error) {
 }
 
 type releaseKey struct{}
+type operationKey struct{}
+
+// StoragePurpose reports the lifecycle operation for a lease storage call.
+func StoragePurpose(ctx context.Context) string {
+	purpose, _ := ctx.Value(operationKey{}).(string)
+	return purpose
+}
 
 // IsObjectRelease identifies a conditional lease release on the write path.
 func IsObjectRelease(ctx context.Context) bool {
@@ -131,6 +140,7 @@ func IsObjectRelease(ctx context.Context) bool {
 }
 
 func (m *Manager) Release(ctx context.Context, lease Lease) error {
+	ctx = context.WithValue(ctx, operationKey{}, "lease_release")
 	previous, current, err := m.read(ctx, lease.Key)
 	if err != nil {
 		return err

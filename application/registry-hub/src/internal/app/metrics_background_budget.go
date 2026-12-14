@@ -7,6 +7,7 @@ import (
 
 func (m *metrics) initBackgroundBudgetMetrics() {
 	m.initPayloadMetrics()
+	m.initBackgroundProgressMetrics()
 	m.storageWorkOps = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "registry_hub_storage_work_operations_total", Help: "Storage calls attributed to bounded worker, purpose, key class, and reason labels."}, []string{"kind", "purpose", "operation", "key_class", "reason", "result"})
 	m.storageWorkLatency = prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "registry_hub_storage_work_duration_seconds", Help: "Storage call durations by bounded worker, purpose, key class, and reason labels.", Buckets: prometheus.DefBuckets}, []string{"kind", "purpose", "operation", "key_class", "reason", "result"})
 	m.s3HTTPAttempts = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "registry_hub_s3_http_attempts_total", Help: "Actual S3 HTTP attempts, including SDK retries, by bounded attribution labels."}, []string{"domain", "kind", "purpose", "operation", "key_class", "reason", "result"})

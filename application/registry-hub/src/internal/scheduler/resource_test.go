@@ -23,6 +23,29 @@ func TestResourceMissReturnsPacingCredit(t *testing.T) {
 	})
 }
 
+func TestSharedResourceGrantsCountOnlyWhenCommitted(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := New(2, 1, true)
+		available := false
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		ready := enqueueTurn(s, ctx, Request{Class: Ordinary, Urgent: true, TryResource: func() (func(), bool) {
+			return func() {}, available
+		}})
+		s.Tick()
+		synctest.Wait()
+		if s.Grants(Ordinary, true) != 0 || s.Status(Ordinary).Blocked != 1 {
+			t.Fatal("resource-blocked request was counted as a committed grant")
+		}
+		available = true
+		s.ResourceChanged()
+		awaitAdmission(t, ready)()
+		if s.Grants(Ordinary, true) != 1 || s.Grants(Ordinary, false) != 0 || s.Grants(Cleanup, true) != 0 {
+			t.Fatal("resource-backed request did not increment exactly one grant counter")
+		}
+	})
+}
+
 func TestResourceNotificationDuringProbePreservesEligibility(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := New(2, 1, true)

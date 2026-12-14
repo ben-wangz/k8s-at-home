@@ -9,7 +9,7 @@ func urgentBackgroundKind(ctx context.Context, kind string) bool {
 		return false
 	}
 	switch kind {
-	case "notify", "wake_root", "quota_wake", "terminal_cleanup", "download_cleanup", "execution", "inventory", "activation_events":
+	case "notify", "wake_root", "quota_wake", "terminal_cleanup", "download_cleanup", "execution", "inventory", "activation_events", objectLeaseWakeDirected:
 		return true
 	default:
 		return false

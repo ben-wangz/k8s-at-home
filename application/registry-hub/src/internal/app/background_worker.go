@@ -25,8 +25,10 @@ func (s *Service) runBackgroundQueueLeader(ctx context.Context, holder lease.Lea
 	idleDelay := time.Duration(0)
 	idleQueue := false
 	immediate := false
-	notifyRepairAt := time.Time{}
+	var notifyRepair notificationRepairBudget
+	defer notifyRepair.round.abort(s.metrics)
 	var notifyScan workqueue.NotificationScan
+	var errorRecovery queueStatusErrorRecovery
 	initial, initialCancel, admitted := s.beginSweepInitialization(ctx, kind)
 	if !admitted {
 		return
@@ -35,6 +37,9 @@ func (s *Service) runBackgroundQueueLeader(ctx context.Context, holder lease.Lea
 	initialCancel()
 	if readErr == nil {
 		cursor, status, scanFailed, nextRound = prior.Cursor, prior.Status, prior.ScanFailed, prior.NextRound
+		if kind == "notify" {
+			notifyRepair.resume(prior)
+		}
 	} else if !errors.Is(readErr, storage.ErrNotFound) {
 		s.backgroundEvent(kind, "checkpoint_read_failed", readErr)
 		return
@@ -59,7 +64,13 @@ func (s *Service) runBackgroundQueueLeader(ctx context.Context, holder lease.Lea
 			nextRound = time.Now().Add(time.Second)
 			continue
 		}
-		unitCtx = inventory.WithWriteGuard(unitCtx, func(ctx context.Context) error { return lease.NewManager(s.store).Validate(ctx, holder) })
+		unitCtx = inventory.WithWriteGuard(unitCtx, func(ctx context.Context) error {
+			err := lease.NewManager(s.store).Validate(ctx, holder)
+			if kind == "notify" && errors.Is(err, storage.ErrNotFound) {
+				return lease.ErrLost
+			}
+			return err
+		})
 		pollUnit, cancelPoll := downloadCleanupSharedContext(unitCtx, "cleanup_poll")
 		pollCtx := context.WithValue(pollUnit, storagePurposeKey{}, "queue_poll")
 		var entry storage.Entry
@@ -68,13 +79,11 @@ func (s *Service) runBackgroundQueueLeader(ctx context.Context, holder lease.Lea
 		var notifyLookupErr error
 		var ok bool
 		var err error
-		if kind == "notify" {
-			if !time.Now().Before(notifyRepairAt) {
-				if repairErr := s.repairNotificationQueue(pollCtx, q, &cursor, &status); repairErr != nil {
-					scanFailed = true
-					s.backgroundEvent(kind, "index_repair_deferred", repairErr)
-				}
-			}
+		reservedRepair := kind == "notify" && notifyRepair.reserve(time.Now())
+		switch {
+		case reservedRepair:
+			// A due repair gets this permit after two budget skips.
+		case kind == "notify":
 			job, indexedDue, err = q.NextNotification(pollCtx, time.Now(), &notifyScan)
 			notifyLookupErr = err
 			if notifyScan.SkippedErr != nil {
@@ -85,7 +94,7 @@ func (s *Service) runBackgroundQueueLeader(ctx context.Context, holder lease.Lea
 			if ok {
 				entry.Key = workqueue.Key(kind, job.ID)
 			}
-		} else {
+		default:
 			entry, ok, err = cursor.Peek(pollCtx, s.store, workqueue.Prefix+"jobs/"+kind+"/", 32)
 			if err == nil && ok {
 				id := strings.TrimSuffix(entry.Key[strings.LastIndex(entry.Key, "/")+1:], ".json")
@@ -104,15 +113,7 @@ func (s *Service) runBackgroundQueueLeader(ctx context.Context, holder lease.Lea
 					notifyScan.RevisitHead()
 					immediate = true // The next unit acquires its own scheduler permit.
 				}
-				if kind != "notify" {
-					status.Add(job)
-				}
-				if kind == "download_cleanup" && job.State != "done" {
-					var payload downloadCleanupWork
-					if json.Unmarshal(job.Payload, &payload) == nil {
-						status.PendingBytes += payload.Bytes
-					}
-				}
+				addQueueJobStatus(kind, &status, job)
 			}
 			// A corrupt entity must not prevent the rest of the queue from progressing.
 			if kind != "notify" {
@@ -123,11 +124,25 @@ func (s *Service) runBackgroundQueueLeader(ctx context.Context, holder lease.Lea
 		if err != nil {
 			scanFailed = true
 			s.backgroundEvent(kind, "scan_failed", err)
-			status.ErrorAt, status.ErrorClass = time.Now().UTC(), diagnosticReason(err)
+			entity := ""
 			if ok {
-				status.ErrorEntity = entry.Key
+				entity = entry.Key
+				if job.ID != "" {
+					entity = job.ID
+				}
 			}
-			status.Complete = false
+			recordQueueStatusError(&status, entity, err)
+		}
+		if kind == "notify" {
+			repairErr := notifyRepair.run(ctx, unitCtx, s, q, &cursor, &status)
+			if repairErr != nil {
+				scanFailed = true
+				s.backgroundEvent(kind, "index_repair_deferred", repairErr)
+			}
+			if ctx.Err() != nil || errors.Is(repairErr, lease.ErrLost) {
+				release()
+				return
+			}
 		}
 		empty := cursor.Done && cursor.Entities == 0 && !scanFailed
 		checkpointInterval := 5 * time.Second
@@ -138,14 +153,13 @@ func (s *Service) runBackgroundQueueLeader(ctx context.Context, holder lease.Lea
 			checkpointCtx, checkpointCancel := s.backgroundCheckpoint(ctx, kind)
 			status.Complete = cursor.Done && !scanFailed
 			status.Resumability, status.LeaseOwner, status.LeaseFence, status.CheckpointAt = "durable_checkpoint", holder.Owner, holder.FencingToken, time.Now().UTC()
-			if old := prior.Status; old.ErrorAt.After(status.ErrorAt) {
-				status.ErrorAt, status.ErrorClass, status.ErrorEntity, status.ErrorRecovered = old.ErrorAt, old.ErrorClass, old.ErrorEntity, old.ErrorRecovered
-				status.ErrorPhase = old.ErrorPhase
-				if previous, readErr := q.Read(checkpointCtx, kind, old.ErrorEntity); readErr == nil {
-					status.ErrorRecovered = previous.State == "done"
-				}
-			}
+			errorRecovery.recover(checkpointCtx, q, kind, &status, prior.Status)
 			state := queueSweepCheckpoint{Cursor: cursor, Status: status, ScanFailed: scanFailed, NextRound: nextRound}
+			if kind == "notify" {
+				repairFailed := notifyRepair.round.failed
+				state.RepairFailed = &repairFailed
+				state.RepairRetryEntry, state.RepairSkips = notifyRepair.retryEntry, notifyRepair.skipped
+			}
 			if s.queueCheckpoints != nil {
 				s.stageQueueSweep(kind, holder, state)
 				err = nil
@@ -162,9 +176,6 @@ func (s *Service) runBackgroundQueueLeader(ctx context.Context, holder lease.Lea
 			lastSave = time.Now()
 		}
 		if cursor.Done {
-			if kind == "notify" {
-				notifyRepairAt = time.Now().Add(time.Minute)
-			}
 			if kind == "inventory" {
 				s.projectionBacklog.Store(status.Counts["pending"]+status.Counts["running"]+status.Counts["retry_wait"]+status.Counts["waiting_dependency"]+status.Counts["failed"] >= 10000)
 			}
@@ -175,10 +186,29 @@ func (s *Service) runBackgroundQueueLeader(ctx context.Context, holder lease.Lea
 			nextRound = time.Now().Add(idleDelay)
 		}
 		if kind == "notify" {
-			nextRound, idleQueue = notificationQueueTurn(ok, notifyLookupErr, &notifyScan, indexedDue, notifyRepairAt)
+			nextRound, idleQueue = notificationQueueTurn(ok, notifyLookupErr, &notifyScan, indexedDue, notifyRepair.due)
+			if notifyScan.RevisitAfterRepair(notifyRepair.dueIndexRecovered) && notifyLookupErr == nil && notifyScan.SkippedErr == nil {
+				nextRound, idleQueue, immediate = time.Time{}, false, true
+			}
+			if reservedRepair {
+				nextRound, idleQueue = time.Time{}, false
+			}
 		}
 		release()
 		s.observeQueueDependency(kind)
+	}
+}
+
+func addQueueJobStatus(kind string, status *workqueue.Status, job workqueue.Job) {
+	if kind == "notify" {
+		return
+	}
+	status.Add(job)
+	if kind == "download_cleanup" && job.State != "done" {
+		var payload downloadCleanupWork
+		if json.Unmarshal(job.Payload, &payload) == nil {
+			status.PendingBytes += payload.Bytes
+		}
 	}
 }
 

@@ -56,6 +56,7 @@ func (s *observedStore) Put(ctx context.Context, key string, body io.Reader, siz
 		return storage.Entry{}, err
 	}
 	started := time.Now()
+	s.metrics.recordInventoryCheckpointBytes(ctx, key, size)
 	callCtx := attributedStorageContext(ctx, "put", key)
 	source := &storage.CountingReader{Reader: body}
 	entry, err := s.Store.Put(storage.WithIOObserver(callCtx, s.ObserveIO), key, source, size, options)

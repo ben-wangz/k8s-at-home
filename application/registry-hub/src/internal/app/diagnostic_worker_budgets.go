@@ -25,6 +25,12 @@ func (s *Service) configureWorkerBudgets(view *workerView) {
 		}
 	}
 	switch view.ID {
+	case objectLeaseWakeDirected, objectLeaseWakeFallback:
+		view.AdmissionPool, view.AdmissionCapacity = "ordinary", 2
+		view.SharedConcurrency, view.AdmissionBudgetSeconds, view.ExecutionBudgetSeconds = 2, 15, 2
+		if view.ID == objectLeaseWakeDirected {
+			view.ScheduleMode = "events"
+		}
 	case "download_cleanup":
 		view.ExecutionBudgetSeconds = downloadCleanupSharedBudget.Seconds()
 		view.PayloadBudgetSeconds = s.cacheVerificationBudget().Seconds()

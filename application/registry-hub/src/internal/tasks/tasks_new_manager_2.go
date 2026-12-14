@@ -134,15 +134,20 @@ func (m *Manager) SetDiscovered(ctx context.Context, task *Task, digest, mediaTy
 }
 
 func (m *Manager) Wake(ctx context.Context, id string) (Task, error) {
-	return m.wake(ctx, id, nil)
+	return m.wake(ctx, id, nil, nil)
 }
 
 // WakeMatching rechecks the observed task identity on every conditional-write retry.
 func (m *Manager) WakeMatching(ctx context.Context, expected Task) (Task, error) {
-	return m.wake(ctx, expected.ID, &expected)
+	return m.WakeMatchingObserved(ctx, expected, nil)
 }
 
-func (m *Manager) wake(ctx context.Context, id string, expected *Task) (Task, error) {
+// WakeMatchingObserved invokes transitioned only on an acknowledged waiting-to-pending write.
+func (m *Manager) WakeMatchingObserved(ctx context.Context, expected Task, transitioned func()) (Task, error) {
+	return m.wake(ctx, expected.ID, &expected, transitioned)
+}
+
+func (m *Manager) wake(ctx context.Context, id string, expected *Task, transitioned func()) (Task, error) {
 	for attempt := 0; attempt < 16; attempt++ {
 		task, err := m.Get(ctx, id)
 		if err != nil {
@@ -196,6 +201,9 @@ func (m *Manager) wake(ctx context.Context, id string, expected *Task) (Task, er
 			continue
 		} else if err != nil {
 			return Task{}, err
+		}
+		if transitioned != nil {
+			transitioned()
 		}
 		if err := m.clearWakeRequest(ctx, id); err != nil {
 			return Task{}, err

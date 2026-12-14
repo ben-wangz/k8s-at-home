@@ -19,8 +19,8 @@ type notificationScheduleIdentity struct {
 	Generation string    `json:"generation"`
 }
 
-// notificationDue reflects the latest job state, independent of its index position.
-func (job Job) notificationDue() time.Time {
+// NotificationDue reflects the latest job state, independent of its index position.
+func (job Job) NotificationDue() time.Time {
 	var at time.Time
 	switch job.State {
 	case "pending", "retry_wait":
@@ -53,7 +53,7 @@ func (job Job) notificationScheduleIdentity() *notificationScheduleIdentity {
 		return nil
 	}
 	// Legacy jobs keep their old key until their next scheduling transition.
-	return &notificationScheduleIdentity{At: job.notificationDue(), Generation: ID(job.Version)}
+	return &notificationScheduleIdentity{At: job.NotificationDue(), Generation: ID(job.Version)}
 }
 
 func (job *Job) prepareNotificationSchedule() {
@@ -63,7 +63,7 @@ func (job *Job) prepareNotificationSchedule() {
 	switch job.State {
 	case "pending", "retry_wait":
 		// A new scheduling cycle must never reuse a key a stale worker can remove.
-		job.NotificationSchedule = &notificationScheduleIdentity{At: job.notificationDue(), Generation: ID(rand.Text())}
+		job.NotificationSchedule = &notificationScheduleIdentity{At: job.NotificationDue(), Generation: ID(rand.Text())}
 	case "running":
 		job.NotificationSchedule = job.notificationScheduleIdentity()
 	default:
@@ -79,25 +79,36 @@ func (job Job) notificationScheduleKey() string {
 }
 
 func (q Queue) RepairNotificationSchedule(ctx context.Context, job Job) error {
+	_, err := q.RepairNotificationScheduleResult(ctx, job)
+	return err
+}
+
+// RepairNotificationScheduleResult reports whether this call inserted the missing index.
+func (q Queue) RepairNotificationScheduleResult(ctx context.Context, job Job) (bool, error) {
 	key := job.notificationScheduleKey()
 	if key == "" {
-		return nil
+		return false, nil
 	}
 	if _, err := q.Store.Head(ctx, key); !errors.Is(err, storage.ErrNotFound) {
-		return err
+		return false, err
 	}
-	return q.putNotificationSchedule(ctx, key)
+	return q.insertNotificationSchedule(ctx, key)
 }
 
 func (q Queue) putNotificationSchedule(ctx context.Context, key string) error {
+	_, err := q.insertNotificationSchedule(ctx, key)
+	return err
+}
+
+func (q Queue) insertNotificationSchedule(ctx context.Context, key string) (bool, error) {
 	if err := inventory.ValidateWriteGuard(ctx); err != nil {
-		return err
+		return false, err
 	}
 	_, err := q.Store.Put(ctx, key, strings.NewReader("{}"), 2, storage.PutOptions{IfAbsent: true})
 	if errors.Is(err, storage.ErrAlreadyExists) || errors.Is(err, storage.ErrConditionFailed) {
-		return nil
+		return false, nil
 	}
-	return err
+	return err == nil, err
 }
 
 func (q Queue) updateNotificationSchedule(ctx context.Context, job *Job) {
@@ -147,11 +158,12 @@ func (q Queue) removeNotificationSchedule(ctx context.Context, entry storage.Ent
 }
 
 type NotificationScan struct {
-	after      string
-	entries    []storage.Entry
-	leaseDue   time.Time
-	SkippedKey string
-	SkippedErr error
+	after         string
+	entries       []storage.Entry
+	leaseDue      time.Time
+	repairRevisit bool
+	SkippedKey    string
+	SkippedErr    error
 }
 
 func (scan *NotificationScan) finish(due time.Time) time.Time {
@@ -167,6 +179,17 @@ func (scan *NotificationScan) More() bool { return len(scan.entries) > 0 || scan
 // RevisitHead checks for earlier inserts after the current page (at most 32 entries).
 // Rewind after a durable advance so a page of failing jobs can still be skipped.
 func (scan *NotificationScan) RevisitHead() { scan.after = "" }
+
+// RevisitAfterRepair requests a fresh pass after the current continuation has drained.
+// A repair on every permit must not keep the current pass from reaching later keys.
+func (scan *NotificationScan) RevisitAfterRepair(repaired bool) bool {
+	scan.repairRevisit = scan.repairRevisit || repaired
+	if scan.More() || !scan.repairRevisit {
+		return false
+	}
+	scan.repairRevisit = false
+	return true
+}
 
 func (q Queue) NextNotification(ctx context.Context, now time.Time, scan *NotificationScan) (Job, time.Time, error) {
 	const pageSize = 32
@@ -233,7 +256,7 @@ func (q Queue) readNotificationSchedule(ctx context.Context, entry storage.Entry
 			return Job{}, time.Time{}, err
 		}
 		if err == nil && job.scheduleKey == entry.Key {
-			due := job.notificationDue()
+			due := job.NotificationDue()
 			if at := job.notificationScheduleIdentity().At; at.After(due) {
 				due = at
 			}

@@ -81,7 +81,8 @@ type Service struct {
 	cleanupTimers           *cleanupTimers
 	queueCheckpoints        *queueCheckpointBuffer
 	backgroundReady         map[string]chan struct{}
-	objectLeaseWakes        chan string
+	objectLeaseWakes        chan objectLeaseWakeHint
+	objectLeasePageRunning  atomic.Bool
 	backgroundWake          map[string]chan struct{}
 	backgroundRetryWake     map[string]chan struct{}
 	collectorSlots          chan struct{}
@@ -177,7 +178,7 @@ func New(cfg config.Config, logger *slog.Logger) (*Service, error) {
 		pushSlots: make(chan struct{}, 16), upstreamSlots: make(chan struct{}, 32),
 		solidificationSlots: make(chan struct{}, cfg.Limits.Workers),
 		blobIntentEvents:    make(chan tasks.BlobIdentity, 256),
-		objectLeaseWakes:    make(chan string, 256),
+		objectLeaseWakes:    make(chan objectLeaseWakeHint, objectLeaseWakeLimit),
 		limiter:             newRequestLimiter(cfg.Limits.GlobalRate, cfg.Limits.GlobalBurst, cfg.Limits.NoAuthRate, cfg.Limits.NoAuthBurst), nativeCache: make(map[string]nativeReferrerCapability),
 	}
 	if logger != nil {

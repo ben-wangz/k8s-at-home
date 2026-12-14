@@ -13,6 +13,7 @@ type metrics struct {
 	storageCollection           *prometheus.HistogramVec
 	storageListSize             *prometheus.HistogramVec
 	backgroundAdmission         *prometheus.HistogramVec
+	backgroundProgress          *backgroundProgressMetrics
 	backgroundRemaining         *prometheus.HistogramVec
 	backgroundScanRounds        *prometheus.CounterVec
 	inventorySnapshotWrites     *prometheus.CounterVec

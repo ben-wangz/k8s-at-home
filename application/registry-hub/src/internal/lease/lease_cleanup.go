@@ -10,6 +10,7 @@ import (
 
 // DeleteInactive conditionally removes a released or expired held lease.
 func (m *Manager) DeleteInactive(ctx context.Context, key string) (bool, error) {
+	ctx = context.WithValue(ctx, operationKey{}, "lease_cleanup")
 	object, current, err := m.read(ctx, key)
 	if errors.Is(err, storage.ErrNotFound) {
 		return true, nil
@@ -52,6 +53,7 @@ func (m *Manager) DeleteInactive(ctx context.Context, key string) (bool, error) 
 
 // DeleteReleased removes a released lease only while it still belongs to the supplied owner and fence.
 func (m *Manager) DeleteReleased(ctx context.Context, holder Lease) (bool, error) {
+	ctx = context.WithValue(ctx, operationKey{}, "lease_cleanup")
 	object, current, err := m.read(ctx, holder.Key)
 	if errors.Is(err, storage.ErrNotFound) {
 		return true, nil

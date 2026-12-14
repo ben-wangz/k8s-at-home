@@ -6,15 +6,79 @@ import (
 	"registry-hub/internal/inventory"
 	"registry-hub/internal/lease"
 	"registry-hub/internal/workqueue"
+	"strings"
 	"time"
 )
 
 type queueSweepCheckpoint struct {
-	Cursor     inventory.Cursor `json:"cursor"`
-	Status     workqueue.Status `json:"status"`
-	ScanFailed bool             `json:"scanFailed"`
-	NextRound  time.Time        `json:"nextRound"`
-	Fence      uint64           `json:"fence"`
+	Cursor           inventory.Cursor `json:"cursor"`
+	Status           workqueue.Status `json:"status"`
+	ScanFailed       bool             `json:"scanFailed"`
+	RepairFailed     *bool            `json:"repairFailed,omitempty"`
+	RepairRetryEntry bool             `json:"repairRetryEntry,omitempty"`
+	RepairSkips      int              `json:"repairSkips,omitempty"`
+	NextRound        time.Time        `json:"nextRound"`
+	Fence            uint64           `json:"fence"`
+}
+
+func (state *queueSweepCheckpoint) resetCompletedSweep(next time.Time) {
+	state.Cursor, state.Status = inventory.Cursor{}, workqueue.NewStatus(time.Now().UTC())
+	state.ScanFailed, state.RepairFailed, state.RepairRetryEntry, state.RepairSkips = false, nil, false, 0
+	state.NextRound = next
+}
+
+func recordQueueStatusError(status *workqueue.Status, entity string, err error) {
+	status.ErrorAt, status.ErrorClass, status.ErrorEntity = time.Now().UTC(), diagnosticReason(err), entity
+	status.ErrorPhase, status.ErrorRecovered, status.Complete = 0, false, false
+}
+
+type queueStatusErrorRecovery struct {
+	nextNotifyRead time.Time
+}
+
+func (r *queueStatusErrorRecovery) recover(ctx context.Context, q workqueue.Queue, kind string, status *workqueue.Status, old workqueue.Status) {
+	if old.ErrorAt.After(status.ErrorAt) {
+		status.ErrorAt, status.ErrorClass, status.ErrorEntity = old.ErrorAt, old.ErrorClass, old.ErrorEntity
+		status.ErrorPhase, status.ErrorRecovered = old.ErrorPhase, old.ErrorRecovered
+	}
+	if status.ErrorAt.IsZero() || status.ErrorAt.After(old.ErrorAt) || status.ErrorRecovered {
+		return
+	}
+	id := queueErrorJobID(kind, status.ErrorEntity)
+	if id == "" || ctx.Err() != nil {
+		return
+	}
+	if kind == "notify" {
+		now := time.Now()
+		if now.Before(r.nextNotifyRead) {
+			return
+		}
+		// A single probe slot bounds reads even when the reported error identity changes.
+		r.nextNotifyRead = now.Add(30 * time.Second)
+		bounded, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+		defer cancel()
+		ctx = bounded
+	}
+	if previous, err := q.Read(ctx, kind, id); err == nil {
+		status.ErrorRecovered = previous.State == "done"
+	}
+}
+
+func queueErrorJobID(kind, entity string) string {
+	prefix := workqueue.Prefix + "jobs/" + kind + "/"
+	if path, ok := strings.CutPrefix(entity, prefix); ok {
+		entity = strings.TrimSuffix(path, ".json")
+	} else if kind == "notify" {
+		if path, ok := strings.CutPrefix(entity, workqueue.Prefix+"runnable/notify/"); ok {
+			if parts := strings.Split(path, "/"); len(parts) == 3 && len(parts[1]) == 64 {
+				entity = parts[1]
+			}
+		}
+	}
+	if strings.Contains(entity, "/") {
+		return ""
+	}
+	return entity
 }
 
 func queueCheckpointKey(kind string) string {
@@ -26,9 +90,7 @@ func (s *Service) saveQueueSweep(ctx context.Context, holder lease.Lease, kind s
 	summary := state.Status
 	state.Fence = holder.FencingToken
 	if state.Cursor.Done {
-		state.Cursor, state.Status = inventory.Cursor{}, workqueue.NewStatus(time.Now().UTC())
-		state.ScanFailed = false
-		state.NextRound = time.Now().Add(time.Second)
+		state.resetCompletedSweep(time.Now().Add(time.Second))
 	}
 	if err := inventory.Update(ctx, s.store, queueCheckpointKey(kind), func(value *queueSweepCheckpoint) error {
 		if value.Fence > holder.FencingToken {

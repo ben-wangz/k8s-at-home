@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"registry-hub/internal/inventory"
+	"registry-hub/internal/lease"
 	"registry-hub/internal/storage"
 )
 
@@ -45,22 +46,23 @@ func storageWorkLabels(ctx context.Context) (string, string) {
 	}
 	if identity, ok := ctx.Value(diagnosticContextKey{}).(backgroundDiagnosticContext); ok {
 		kind = identity.Kind
-		if !slices.Contains(backgroundKinds, kind) && !slices.Contains(backgroundScanKinds, kind) {
+		if !slices.Contains(backgroundKinds, kind) && !slices.Contains(backgroundScanKinds, kind) && !slices.Contains(historyCleanupMaintenanceKinds, kind) {
 			switch kind {
-			case "activation_events", "inventory_builder", "statistics_tasks", "statistics_cache", "statistics_intents", "statistics_protection", "storage_probe", "registry_probe", "index_repair", "solidification", "protection_recovery", "diagnostic_events":
+			case "activation_events", "inventory_builder", "statistics_tasks", "statistics_cache", "statistics_intents", "statistics_protection", "storage_probe", "registry_probe", "index_repair", "solidification", "protection_recovery", "diagnostic_events",
+				"diagnostic_source_events", objectLeaseWakeDirected, objectLeaseWakeFallback:
 			default:
 				kind = "other"
 			}
 		}
-		switch identity.Scope {
-		case "checkpoint":
+		if identity.Scope == "checkpoint" {
 			purpose = "checkpoint"
-		case "lease_acquisition", "lease_renewal", "lease_release":
-			purpose = "lease"
 		}
 	}
-	if value, _ := ctx.Value(storagePurposeKey{}).(string); value == "queue_poll" {
+	if value, _ := ctx.Value(storagePurposeKey{}).(string); value == "queue_poll" || value == "notify_repair" {
 		purpose = value
+	}
+	if lifecycle := lease.StoragePurpose(ctx); lifecycle != "" {
+		purpose = lifecycle
 	}
 	return kind, purpose
 }

@@ -24,7 +24,7 @@ func (s *Service) claimInventory(ctx context.Context, leader lease.Lease, state 
 	if err := s.fenceInventoryPublication(ctx, leader.FencingToken); err != nil {
 		return err
 	}
-	return inventory.Update(ctx, s.store, inventory.Prefix+"checkpoint.json", func(current *inventoryCheckpoint) error {
+	return s.updateInventoryCheckpoint(ctx, func(current *inventoryCheckpoint) error {
 		if current.SchemaVersion < 0 || current.SchemaVersion > 2 {
 			return storage.ErrCorruptObject
 		}
@@ -121,14 +121,29 @@ func (s *Service) recordInventoryProgress(ctx context.Context, leader lease.Leas
 	return nil
 }
 
+const inventoryCheckpointKey = inventory.Prefix + "checkpoint.json"
+
 func (s *Service) saveInventoryCheckpoint(ctx context.Context, state *inventoryCheckpoint) error {
-	return inventory.Update(ctx, s.store, inventory.Prefix+"checkpoint.json", func(old *inventoryCheckpoint) error {
+	return s.updateInventoryCheckpoint(ctx, func(old *inventoryCheckpoint) error {
 		if old.Fence > state.Fence {
 			return inventory.ErrSuperseded
 		}
 		*old = *state
 		return nil
 	})
+}
+
+func (s *Service) updateInventoryCheckpoint(ctx context.Context, change func(*inventoryCheckpoint) error) error {
+	started := time.Now()
+	phase := -1
+	ctx = context.WithValue(ctx, inventoryCheckpointPhaseKey{}, &phase)
+	err := inventory.Update(ctx, s.store, inventoryCheckpointKey, func(state *inventoryCheckpoint) error {
+		err := change(state)
+		phase = state.BuildPhase
+		return err
+	})
+	s.metrics.observeInventoryCheckpoint(phase, started, err)
+	return err
 }
 
 func (s *Service) inventoryIdle(state *inventoryCheckpoint) bool {

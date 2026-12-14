@@ -43,6 +43,7 @@ type Scheduler struct {
 	ordinaryTurnDue           bool
 	now                       func() time.Time
 	policy                    policy
+	grants                    [2][2]uint64
 	waiters                   []*waiter
 	order, resourceGeneration uint64
 }
@@ -212,7 +213,27 @@ func (s *Scheduler) dispatch() {
 	}
 }
 
+// Grants reports committed scheduler grants since process start.
+func (s *Scheduler) Grants(class Class, urgent bool) uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	classIndex, urgencyIndex := grantBucket(class, urgent)
+	return s.grants[classIndex][urgencyIndex]
+}
+
+func grantBucket(class Class, urgent bool) (classIndex, urgencyIndex int) {
+	if class == Cleanup {
+		classIndex = 1
+	}
+	if urgent {
+		urgencyIndex = 1
+	}
+	return
+}
+
 func (s *Scheduler) recordGrant(w *waiter) {
+	classIndex, urgencyIndex := grantBucket(w.Class, w.Urgent)
+	s.grants[classIndex][urgencyIndex]++
 	if w.Class == Cleanup {
 		s.ordinaryTurnDue = s.paced && s.capacity > 1 && s.running == s.runningCleanup
 	} else {

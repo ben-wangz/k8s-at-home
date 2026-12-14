@@ -136,7 +136,7 @@ func (s *Service) workerViews(background backgroundStatus) []workerView {
 	for id := range states {
 		ids = append(ids, id)
 	}
-	ids = append(ids, "activation_events", "inventory_builder", "statistics_tasks", "statistics_cache", "statistics_intents", "statistics_protection", "storage_probe", "registry_probe", "storage_inventory", "index_repair", "index_maintenance", "solidification", "protection_recovery", "diagnostic_events")
+	ids = append(ids, "activation_events", "inventory_builder", "statistics_tasks", "statistics_cache", "statistics_intents", "statistics_protection", "storage_probe", "registry_probe", "storage_inventory", "index_repair", "index_maintenance", "solidification", "protection_recovery", "diagnostic_events", objectLeaseWakeDirected, objectLeaseWakeFallback)
 	slices.Sort(ids)
 	views := []workerView{}
 	for _, id := range slices.Compact(ids) {

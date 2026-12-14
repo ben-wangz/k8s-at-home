@@ -36,10 +36,7 @@ func (s *Service) stageQueueSweep(kind string, holder lease.Lease, state queueSw
 	state.Status.Counts = maps.Clone(state.Status.Counts)
 	entry := queueCheckpointEntry{Resume: state, Summary: state.Status}
 	if state.Cursor.Done {
-		entry.Resume.Cursor = inventory.Cursor{}
-		entry.Resume.Status = workqueue.NewStatus(time.Now().UTC())
-		entry.Resume.ScanFailed = false
-		entry.Resume.NextRound = time.Time{}
+		entry.Resume.resetCompletedSweep(time.Time{})
 	}
 	buffer := s.queueCheckpoints
 	buffer.mu.Lock()
