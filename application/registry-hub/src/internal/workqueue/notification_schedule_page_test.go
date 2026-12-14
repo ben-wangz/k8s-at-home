@@ -74,6 +74,64 @@ func TestNotificationScheduleRevisitsHeadAfterOnePage(t *testing.T) {
 	}
 }
 
+func TestNotificationScheduleSkipsLiveClaimsAcrossPages(t *testing.T) {
+	ctx := t.Context()
+	store, err := filesystem.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	q := Queue{Store: store}
+	start := time.Now().UTC().Add(-time.Hour)
+	var first, earliest Job
+	for i := range 129 {
+		job := seedLegacyNotification(t, q, fmt.Sprintf("claimed-%d", i), start.Add(time.Duration(i)*time.Second))
+		if err := q.RepairNotificationSchedule(ctx, job); err != nil {
+			t.Fatal(err)
+		}
+		duration := 10 * time.Minute
+		if i == 0 {
+			duration = 2 * time.Minute
+		} else if i == 128 {
+			duration = time.Minute
+		}
+		claimed, err := q.ClaimFor(ctx, job, duration)
+		if err != nil || claimed.scheduleKey != job.scheduleKey {
+			t.Fatalf("claim %d did not retain its index: %v", i, err)
+		}
+		if i == 0 {
+			first = claimed
+		} else if i == 128 {
+			earliest = claimed
+		}
+	}
+	healthy, err := q.Enqueue(ctx, "notify", "healthy-behind-live-claims", nil, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	var scan NotificationScan
+	if job, _, err := q.NextNotification(ctx, now, &scan); err != nil || job.ID != "" || !scan.More() {
+		t.Fatalf("bounded scan did not continue beyond the first four pages: %q %v", job.ID, err)
+	}
+	finishScheduledNotification(t, q, &scan, now, healthy.ID)
+	if _, err := q.Store.Head(ctx, first.scheduleKey); err != nil {
+		t.Fatalf("live index was removed: %v", err)
+	}
+	if job, _, err := q.NextNotification(ctx, now, &scan); err != nil || job.ID != "" || !scan.More() {
+		t.Fatalf("incomplete idle scan lost continuation: %q %v", job.ID, err)
+	}
+	if job, due, err := q.NextNotification(ctx, now, &scan); err != nil || job.ID != "" || scan.More() || !due.Equal(earliest.LeaseUntil) {
+		t.Fatalf("idle scan returned %q due %v, want earliest lease %v: %v", job.ID, due, earliest.LeaseUntil, err)
+	}
+	if job, _, err := q.NextNotification(ctx, earliest.LeaseUntil, &scan); err != nil || job.ID != "" || !scan.More() {
+		t.Fatalf("scan at lease deadline lost continuation: %q %v", job.ID, err)
+	}
+	if job, _, err := q.NextNotification(ctx, earliest.LeaseUntil, &scan); err != nil || job.ID != earliest.ID {
+		t.Fatalf("scan at lease deadline selected %q, want %q: %v", job.ID, earliest.ID, err)
+	}
+}
+
 func finishScheduledNotification(t *testing.T, q Queue, scan *NotificationScan, now time.Time, id string) {
 	t.Helper()
 	ctx := t.Context()

@@ -34,6 +34,7 @@ func (q Queue) save(ctx context.Context, job *Job) error {
 	if record {
 		diagnostics.Record(&job.DiagnosticOutbox, event)
 	}
+	job.prepareNotificationSchedule()
 	data, err := json.Marshal(job)
 	if err != nil {
 		return err

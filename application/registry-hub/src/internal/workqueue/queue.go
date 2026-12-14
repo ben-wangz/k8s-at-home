@@ -39,6 +39,7 @@ func (q Queue) Enqueue(ctx context.Context, kind, source string, payload any, ob
 	}
 	now := time.Now().UTC()
 	job := Job{SchemaVersion: 1, ID: ID(kind, source), Kind: kind, Payload: data, State: "pending", CreatedAt: observed, EnqueuedAt: now, ProgressAt: now, RunnableAt: now}
+	job.prepareNotificationSchedule()
 	diagnostics.Record(&job.DiagnosticOutbox, diagnostics.Event{Component: "background", Operation: kind, EntityID: job.ID, WorkID: job.ID, WorkKind: kind, Stage: "enqueue", Result: "pending", OccurredAt: now})
 	if receipt, _, readErr := inventory.Read[Job](ctx, q.Store, ReceiptKey(kind, job.ID)); readErr == nil {
 		if !validJobIdentity(receipt, kind, job.ID) || receipt.State != "done" || !bytes.Equal(receipt.Payload, data) {
@@ -75,6 +76,9 @@ func (q Queue) Enqueue(ctx context.Context, kind, source string, payload any, ob
 		}
 		stored, readErr := q.Read(ctx, kind, job.ID)
 		if readErr == nil && bytes.Equal(stored.Payload, data) {
+			if errors.Is(err, storage.ErrUnknownCommit) {
+				_ = q.RepairNotificationSchedule(ctx, stored)
+			}
 			q.notifyRunnable(stored)
 			return stored, nil
 		}
@@ -127,6 +131,7 @@ func (q Queue) ClaimFor(ctx context.Context, job Job, duration time.Duration) (J
 	if job.State == "running" {
 		diagnostics.Record(&job.DiagnosticOutbox, diagnostics.Event{Component: "background", Operation: job.Kind, EntityID: job.ID, WorkID: job.ID, WorkKind: job.Kind, Stage: "lease_takeover", Result: "recovered", AttemptID: job.AttemptID, RunID: job.RunID})
 	}
+	job.NotificationSchedule = job.notificationScheduleIdentity()
 	job.ParentAttemptID = job.AttemptID
 	job.State, job.LeaseUntil, job.Fence = "running", now.Add(max(time.Minute, duration)), job.Fence+1
 	job.AttemptID = ID("attempt", job.ID, now.Format(time.RFC3339Nano), job.RunID)

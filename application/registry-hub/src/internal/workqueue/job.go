@@ -52,4 +52,6 @@ type Job struct {
 	ErrorPhase               int                 `json:"errorPhase"`
 	scheduleKey              string
 	Version                  string `json:"-"`
+
+	NotificationSchedule *notificationScheduleIdentity `json:"notificationSchedule,omitempty"`
 }

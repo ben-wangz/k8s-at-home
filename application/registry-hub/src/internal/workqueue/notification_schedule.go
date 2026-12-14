@@ -2,21 +2,25 @@ package workqueue
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
-	"registry-hub/internal/inventory"
-	"registry-hub/internal/storage"
-	"strconv"
 	"strings"
 	"time"
+
+	"registry-hub/internal/inventory"
+	"registry-hub/internal/storage"
 )
 
 const notificationSchedulePrefix = Prefix + "runnable/notify/"
 
-func (job Job) notificationScheduleKey() string {
-	if job.Kind != "notify" || job.Version == "" {
-		return ""
-	}
+type notificationScheduleIdentity struct {
+	At         time.Time `json:"at"`
+	Generation string    `json:"generation"`
+}
+
+// notificationDue reflects the latest job state, independent of its index position.
+func (job Job) notificationDue() time.Time {
 	var at time.Time
 	switch job.State {
 	case "pending", "retry_wait":
@@ -30,12 +34,48 @@ func (job Job) notificationScheduleKey() string {
 	case "running":
 		at = job.LeaseUntil
 	default:
-		return ""
+		return time.Time{}
 	}
 	if job.NextAttemptAt.After(at) {
 		at = job.NextAttemptAt
 	}
-	return fmt.Sprintf("%s%020d/%s/%s", notificationSchedulePrefix, max(0, at.UnixNano()), job.ID, ID(job.Version))
+	return at
+}
+
+func (job Job) notificationScheduleIdentity() *notificationScheduleIdentity {
+	if job.Kind != "notify" || job.State != "pending" && job.State != "retry_wait" && job.State != "running" {
+		return nil
+	}
+	if job.NotificationSchedule != nil {
+		return job.NotificationSchedule
+	}
+	if job.Version == "" {
+		return nil
+	}
+	// Legacy jobs keep their old key until their next scheduling transition.
+	return &notificationScheduleIdentity{At: job.notificationDue(), Generation: ID(job.Version)}
+}
+
+func (job *Job) prepareNotificationSchedule() {
+	if job.Kind != "notify" {
+		return
+	}
+	switch job.State {
+	case "pending", "retry_wait":
+		// A new scheduling cycle must never reuse a key a stale worker can remove.
+		job.NotificationSchedule = &notificationScheduleIdentity{At: job.notificationDue(), Generation: ID(rand.Text())}
+	case "running":
+		job.NotificationSchedule = job.notificationScheduleIdentity()
+	default:
+		job.NotificationSchedule = nil
+	}
+}
+
+func (job Job) notificationScheduleKey() string {
+	if schedule := job.notificationScheduleIdentity(); schedule != nil {
+		return fmt.Sprintf("%s%020d/%s/%s", notificationSchedulePrefix, max(0, schedule.At.UnixNano()), job.ID, schedule.Generation)
+	}
+	return ""
 }
 
 func (q Queue) RepairNotificationSchedule(ctx context.Context, job Job) error {
@@ -63,6 +103,9 @@ func (q Queue) putNotificationSchedule(ctx context.Context, key string) error {
 func (q Queue) updateNotificationSchedule(ctx context.Context, job *Job) {
 	previous, current := job.scheduleKey, job.notificationScheduleKey()
 	job.scheduleKey = current
+	if previous == current {
+		return
+	}
 	if current != "" {
 		if err := q.putNotificationSchedule(ctx, current); err != nil {
 			return // The durable job can be reindexed by the repair sweep.
@@ -106,8 +149,17 @@ func (q Queue) removeNotificationSchedule(ctx context.Context, entry storage.Ent
 type NotificationScan struct {
 	after      string
 	entries    []storage.Entry
+	leaseDue   time.Time
 	SkippedKey string
 	SkippedErr error
+}
+
+func (scan *NotificationScan) finish(due time.Time) time.Time {
+	if !scan.leaseDue.IsZero() && (due.IsZero() || scan.leaseDue.Before(due)) {
+		due = scan.leaseDue
+	}
+	scan.entries, scan.after, scan.leaseDue = nil, "", time.Time{}
+	return due
 }
 
 func (scan *NotificationScan) More() bool { return len(scan.entries) > 0 || scan.after != "" }
@@ -149,16 +201,26 @@ func (q Queue) NextNotification(ctx context.Context, now time.Time, scan *Notifi
 			if err != nil && scan.SkippedErr == nil {
 				scan.SkippedKey, scan.SkippedErr = entry.Key, err
 			}
-			if job.ID != "" {
-				if scheduledAt.After(now) {
-					scan.entries, scan.after = nil, ""
-					return Job{}, scheduledAt, nil
-				}
+			if job.ID == "" {
+				continue
+			}
+			if !scheduledAt.After(now) {
 				return job, time.Time{}, nil
 			}
+			// Later keys cannot be due before this position. A live claim
+			// at an older position must instead be skipped without removal.
+			if indexAt := job.notificationScheduleIdentity().At; indexAt.After(now) {
+				return Job{}, scan.finish(indexAt), nil
+			}
+			if scan.leaseDue.IsZero() || scheduledAt.Before(scan.leaseDue) {
+				scan.leaseDue = scheduledAt
+			}
 		}
-		if ctx.Err() != nil || scan.after == "" {
-			return Job{}, time.Time{}, ctx.Err()
+		if err := ctx.Err(); err != nil {
+			return Job{}, time.Time{}, err
+		}
+		if scan.after == "" {
+			return Job{}, scan.finish(time.Time{}), nil
 		}
 	}
 }
@@ -170,9 +232,12 @@ func (q Queue) readNotificationSchedule(ctx context.Context, entry storage.Entry
 		if err != nil && !errors.Is(err, storage.ErrNotFound) {
 			return Job{}, time.Time{}, err
 		}
-		if err == nil && job.notificationScheduleKey() == entry.Key {
-			nanos, _ := strconv.ParseInt(parts[0], 10, 64) // The full key matched a formatted timestamp.
-			return job, time.Unix(0, nanos), nil
+		if err == nil && job.scheduleKey == entry.Key {
+			due := job.notificationDue()
+			if at := job.notificationScheduleIdentity().At; at.After(due) {
+				due = at
+			}
+			return job, due, nil
 		}
 	}
 	return Job{}, time.Time{}, q.removeNotificationSchedule(ctx, entry)
