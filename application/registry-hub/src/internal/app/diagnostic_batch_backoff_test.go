@@ -8,6 +8,7 @@ import (
 
 	"registry-hub/internal/diagnostics"
 	"registry-hub/internal/inventory"
+	"registry-hub/internal/lease"
 	"registry-hub/internal/storage"
 	"registry-hub/internal/workqueue"
 )
@@ -20,17 +21,41 @@ func TestDiagnosticBatchBackoffDefersSameDateAndLetsOtherDatesFlush(t *testing.T
 	}
 }
 
-func TestDiagnosticBatchWriteSucceedsWhenReleasedLeaseCleanupFails(t *testing.T) {
-	ctx := context.Background()
-	f := newStagedAcceptanceFixture(t, 1<<20)
-	s := f.service
-	at := time.Now().UTC()
-	date := at.Format("20060102")
+func TestDiagnosticBatchWriterLeaseRetainedUntilSweep(t *testing.T) {
+	ctx := t.Context()
+	s := newStagedAcceptanceFixture(t, 1<<20).service
+	at := time.Now().UTC().AddDate(0, 0, -1)
+	date := diagnostics.EventBatchDate(diagnostics.Event{OccurredAt: at})
 	key := "leases/" + diagnosticPartitionLeaseKey(date)
-	fault := &diagnosticBatchLeaseDeleteFault{Store: s.store, key: key}
+	fault := &diagnosticBatchLeaseDeleteFault{Store: s.store}
 	s.store = fault
+	manager := lease.NewManager(s.store)
+	var first lease.Lease
 	for _, id := range []string{"first", "second"} {
 		err := s.withDiagnosticPendingPartition(ctx, date, false, func(guarded context.Context) error {
+			current, _, err := inventory.Read[lease.Lease](ctx, s.store, key)
+			if err != nil {
+				return err
+			}
+			current.Key = key
+			if id == "first" {
+				first = current
+			} else {
+				if current.Owner == first.Owner || current.FencingToken <= first.FencingToken {
+					t.Fatalf("reacquired writer has unexpected owner or fence: %+v", current)
+				}
+				entry, err := s.store.Head(ctx, key)
+				if err != nil {
+					return err
+				}
+				checkpoint := &sourceSweepCheckpoint{}
+				if err := s.cleanupDiagnosticRetentionEntry(ctx, entry, checkpoint); err != nil || checkpoint.Status.Counts["skipped"] != 1 {
+					t.Fatalf("sweep did not protect the active lease: %+v, %v", checkpoint.Status.Counts, err)
+				}
+				if err := manager.Validate(ctx, first); !errors.Is(err, lease.ErrLost) {
+					t.Fatalf("old writer validation = %v", err)
+				}
+			}
 			batch, err := (diagnostics.BatchLog{Store: s.store, Policy: s.diagnosticBatchPolicy(),
 				Retention: s.diagnosticsConfig().EventRetention}).Append(guarded, []diagnostics.Event{{ID: id, OccurredAt: at}}, false)
 			if err == nil {
@@ -41,13 +66,21 @@ func TestDiagnosticBatchWriteSucceedsWhenReleasedLeaseCleanupFails(t *testing.T)
 		if err != nil || !s.diagnosticBatchBackoff.dueAt(date).IsZero() {
 			t.Fatalf("same-date write %q = %v, backoff=%s", id, err, s.diagnosticBatchBackoff.dueAt(date))
 		}
+		if _, err := s.store.Head(ctx, key); err != nil {
+			t.Fatalf("released writer lease missing before sweep: %v", err)
+		}
 	}
-	if count := inventoryEventCount(t, s, "diagnostic_event_batch_writer_lease_cleanup_failed"); count != 2 {
-		t.Fatalf("recorded lease cleanup failures = %g", count)
+	entry, err := s.store.Head(ctx, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fault.key = key
+	if err := s.cleanupDiagnosticRetentionEntry(ctx, entry, &sourceSweepCheckpoint{}); !errors.Is(err, storage.ErrUnavailable) {
+		t.Fatalf("injected cleanup failure = %v", err)
 	}
 	fault.key = ""
 	checkpoint := &sourceSweepCheckpoint{}
-	if err := s.cleanupDiagnosticRetentionEntry(ctx, storage.Entry{Key: key}, checkpoint); err != nil || checkpoint.Status.Counts["deleted"] != 1 {
+	if err := s.cleanupDiagnosticRetentionEntry(ctx, entry, checkpoint); err != nil || checkpoint.Status.Counts["deleted"] != 1 {
 		t.Fatalf("sweep did not reclaim the released lease: %+v, %v", checkpoint.Status.Counts, err)
 	}
 	if _, err := s.store.Head(ctx, key); !errors.Is(err, storage.ErrNotFound) {

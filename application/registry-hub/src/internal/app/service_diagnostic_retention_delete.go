@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"registry-hub/internal/diagnostics"
+	"registry-hub/internal/inventory"
 	"registry-hub/internal/lease"
 	"registry-hub/internal/storage"
 	"strings"
@@ -57,6 +58,43 @@ func (s *Service) cleanupLegacyHistoryObservation(ctx context.Context, entry sto
 
 func (s *Service) cleanupDiagnosticSourceLease(ctx context.Context, entry storage.Entry, p *sourceSweepCheckpoint) error {
 	deleted, err := lease.NewManager(s.store).DeleteInactive(ctx, entry.Key)
+	return countDiagnosticLeaseCleanup(p, deleted, err)
+}
+
+func diagnosticWriterLeaseStorageContext(ctx context.Context) context.Context {
+	// A synchronous storage diagnostic could acquire this lease and invalidate the retry identity.
+	return context.WithValue(ctx, diagnosticWriteKey{}, true)
+}
+
+func (s *Service) cleanupDiagnosticWriterLease(ctx context.Context, entry storage.Entry, p *sourceSweepCheckpoint) error {
+	date, valid := diagnosticEventBatchWriterLeaseDate(entry.Key)
+	// Archiving a sweep failure can acquire the current day's writer lease.
+	if !valid || date >= time.Now().UTC().Format("20060102") {
+		return countDiagnosticLeaseCleanup(p, false, nil)
+	}
+	storeCtx := diagnosticWriterLeaseStorageContext(ctx)
+	if entry.Version == "" {
+		// Filesystem metadata listings supply a fingerprint instead of a CAS version.
+		if entry.MetadataFingerprint == "" {
+			return countDiagnosticLeaseCleanup(p, false, nil)
+		}
+		current, err := s.store.Head(storeCtx, entry.Key)
+		if errors.Is(err, storage.ErrNotFound) {
+			return countDiagnosticLeaseCleanup(p, true, nil)
+		}
+		if err != nil {
+			return err
+		}
+		if current.MetadataFingerprint != entry.MetadataFingerprint {
+			return countDiagnosticLeaseCleanup(p, false, nil)
+		}
+		entry.Version = current.Version
+	}
+	deleted, err := lease.NewManager(s.store).DeleteInactiveVersion(storeCtx, entry.Key, entry.Version, inventory.ValidateWriteGuard)
+	return countDiagnosticLeaseCleanup(p, deleted, err)
+}
+
+func countDiagnosticLeaseCleanup(p *sourceSweepCheckpoint, deleted bool, err error) error {
 	if err != nil {
 		return err
 	}

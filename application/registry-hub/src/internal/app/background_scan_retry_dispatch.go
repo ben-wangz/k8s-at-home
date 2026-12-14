@@ -66,7 +66,7 @@ func (s *Service) dispatchDueSourceSweepRetry(ctx context.Context, holder lease.
 		p.Status.DispatchLagSeconds = max(0, now.Sub(retry.NextAttemptAt).Seconds())
 		p.Status.Operations++
 		s.updateWorker(kind, func(status *workerStatus) { status.State = "retrying" })
-		source, sourceErr := s.store.Head(ctx, retry.SourceKey)
+		source, sourceErr := s.headSourceRetryTarget(ctx, retry.SourceKey)
 		missing := errors.Is(sourceErr, storage.ErrNotFound)
 		repairBudget := missing && terminalHistoryIndexBackfillWorker(kind) && retry.SourceSize != nil
 		if missing && !repairBudget || sourceErr == nil && sourceEntryIdentity(source) != retry.SourceVersion {
@@ -107,6 +107,13 @@ func (s *Service) dispatchDueSourceSweepRetry(ctx context.Context, holder lease.
 		return true, s.rescheduleSourceRetry(ctx, manager, claim, entry, version, retry, recordVersion, stepErr)
 	}
 	return false, nil
+}
+
+func (s *Service) headSourceRetryTarget(ctx context.Context, key string) (storage.Entry, error) {
+	if _, valid := diagnosticEventBatchWriterLeaseDate(key); valid {
+		ctx = diagnosticWriterLeaseStorageContext(ctx)
+	}
+	return s.store.Head(ctx, key)
 }
 
 func (s *Service) completeSourceRetry(ctx context.Context, manager *lease.Manager, claim lease.Lease, dueEntry storage.Entry, dueVersion string, retry sourceSweepRetry, recordVersion string) error {

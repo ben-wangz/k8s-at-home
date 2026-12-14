@@ -94,11 +94,7 @@ func (s *Service) cleanupDiagnosticRetentionEntry(ctx context.Context, entry sto
 	case strings.HasPrefix(entry.Key, "leases/diagnostics/event-outbox/"), strings.HasPrefix(entry.Key, "leases/diagnostics/event-history-day/"):
 		return s.cleanupDiagnosticSourceLease(ctx, entry, p)
 	case strings.HasPrefix(entry.Key, "leases/diagnostics/event-batch-writer/"):
-		if !validDiagnosticEventBatchWriterLeaseKey(entry.Key) {
-			incrementSweepCount(p, "skipped", 1)
-			return nil
-		}
-		return s.cleanupDiagnosticSourceLease(ctx, entry, p)
+		return s.cleanupDiagnosticWriterLease(ctx, entry, p)
 	case strings.HasPrefix(entry.Key, diagnostics.EventArchivePrefix):
 		return s.cleanupDiagnosticEventArchive(ctx, entry, p)
 	case strings.HasPrefix(entry.Key, "system/probes/"):

@@ -163,51 +163,55 @@ func (m *Manager) Release(ctx context.Context, lease Lease) error {
 
 func (m *Manager) read(ctx context.Context, key string) (storage.Object, record, error) {
 	for attempt := 0; attempt < 16; attempt++ {
-		object, err := m.store.Get(ctx, key)
+		object, value, err := m.readLeaseRecord(ctx, key)
 		if err != nil {
 			return storage.Object{}, record{}, err
 		}
-		data, readErr := io.ReadAll(io.LimitReader(object.Body, (1<<20)+1))
-		closeErr := object.Body.Close()
-		if readErr != nil {
-			return storage.Object{}, record{}, readErr
-		}
-		if closeErr != nil {
-			return storage.Object{}, record{}, closeErr
-		}
-		if len(data) > 1<<20 {
-			return storage.Object{}, record{}, errors.New("lease state exceeds size limit")
-		}
-		var value record
-		if err := json.Unmarshal(data, &value); err != nil {
-			return storage.Object{}, record{}, fmt.Errorf("decode lease state: %w", err)
-		}
-		if value.FencingToken == 0 {
-			return storage.Object{}, record{}, errors.New("lease state has an unsupported schema or fencing token")
-		}
-		switch value.SchemaVersion {
-		case leaseSchemaCurrent:
+		if value.SchemaVersion == leaseSchemaCurrent {
 			return object, value, nil
-		case leaseSchemaPrevious:
-			value.SchemaVersion = leaseSchemaCurrent
-			updated, marshalErr := json.Marshal(value)
-			if marshalErr != nil {
-				return storage.Object{}, record{}, marshalErr
-			}
-			entry, putErr := m.store.Put(ctx, key, bytes.NewReader(updated), int64(len(updated)), storage.PutOptions{IfMatch: object.Version})
-			if errors.Is(putErr, storage.ErrConditionFailed) || errors.Is(putErr, storage.ErrUnknownCommit) {
-				continue
-			}
-			if putErr != nil {
-				return storage.Object{}, record{}, putErr
-			}
-			object.Version = entry.Version
-			return object, value, nil
-		default:
-			return storage.Object{}, record{}, errors.New("lease state has an unsupported schema or fencing token")
 		}
+		value.SchemaVersion = leaseSchemaCurrent
+		updated, marshalErr := json.Marshal(value)
+		if marshalErr != nil {
+			return storage.Object{}, record{}, marshalErr
+		}
+		entry, putErr := m.store.Put(ctx, key, bytes.NewReader(updated), int64(len(updated)), storage.PutOptions{IfMatch: object.Version})
+		if errors.Is(putErr, storage.ErrConditionFailed) || errors.Is(putErr, storage.ErrUnknownCommit) {
+			continue
+		}
+		if putErr != nil {
+			return storage.Object{}, record{}, putErr
+		}
+		object.Version = entry.Version
+		return object, value, nil
 	}
 	return storage.Object{}, record{}, storage.ErrUnavailable
+}
+
+func (m *Manager) readLeaseRecord(ctx context.Context, key string) (storage.Object, record, error) {
+	object, err := m.store.Get(ctx, key)
+	if err != nil {
+		return storage.Object{}, record{}, err
+	}
+	data, readErr := io.ReadAll(io.LimitReader(object.Body, (1<<20)+1))
+	closeErr := object.Body.Close()
+	if readErr != nil {
+		return storage.Object{}, record{}, readErr
+	}
+	if closeErr != nil {
+		return storage.Object{}, record{}, closeErr
+	}
+	if len(data) > 1<<20 {
+		return storage.Object{}, record{}, errors.New("lease state exceeds size limit")
+	}
+	var value record
+	if err := json.Unmarshal(data, &value); err != nil {
+		return storage.Object{}, record{}, fmt.Errorf("decode lease state: %w", err)
+	}
+	if value.FencingToken == 0 || (value.SchemaVersion != leaseSchemaCurrent && value.SchemaVersion != leaseSchemaPrevious) {
+		return storage.Object{}, record{}, errors.New("lease state has an unsupported schema or fencing token")
+	}
+	return object, value, nil
 }
 
 func matches(current record, lease Lease) bool {

@@ -10,8 +10,25 @@ import (
 
 // DeleteInactive conditionally removes a released or expired held lease.
 func (m *Manager) DeleteInactive(ctx context.Context, key string) (bool, error) {
+	return m.deleteInactive(ctx, key, "", nil)
+}
+
+// DeleteInactiveVersion removes only the observed version of an inactive lease without migrating it.
+// The optional guard is an optimistic check immediately before the versioned delete.
+func (m *Manager) DeleteInactiveVersion(ctx context.Context, key, version string, guard func(context.Context) error) (bool, error) {
+	if version == "" {
+		return false, storage.ErrUnavailable
+	}
+	return m.deleteInactive(ctx, key, version, guard)
+}
+
+func (m *Manager) deleteInactive(ctx context.Context, key, version string, guard func(context.Context) error) (bool, error) {
 	ctx = context.WithValue(ctx, operationKey{}, "lease_cleanup")
-	object, current, err := m.read(ctx, key)
+	read := m.read
+	if version != "" {
+		read = m.readLeaseRecord
+	}
+	object, current, err := read(ctx, key)
 	if errors.Is(err, storage.ErrNotFound) {
 		return true, nil
 	}
@@ -25,6 +42,14 @@ func (m *Manager) DeleteInactive(ctx context.Context, key string) (bool, error) 
 	}
 	if object.Version == "" {
 		return false, storage.ErrUnavailable
+	}
+	if version != "" && object.Version != version {
+		return false, nil
+	}
+	if guard != nil {
+		if err := guard(ctx); err != nil {
+			return false, err
+		}
 	}
 	err = m.store.DeleteIfMatch(ctx, key, object.Version)
 	if errors.Is(err, storage.ErrNotFound) {
@@ -40,6 +65,9 @@ func (m *Manager) DeleteInactive(ctx context.Context, key string) (bool, error) 
 		}
 		if headErr != nil {
 			return false, errors.Join(err, headErr)
+		}
+		if version != "" && current.Version == "" {
+			return false, err
 		}
 		if current.Version != object.Version {
 			return false, nil

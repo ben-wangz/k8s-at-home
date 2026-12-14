@@ -27,20 +27,7 @@ func (s *Service) withDiagnosticFencedLease(ctx context.Context, key string, wor
 	guarded := inventory.WithWriteGuard(leaseCtx, func(check context.Context) error { return manager.Validate(check, holder) })
 	workErr := work(guarded)
 	releaseErr := release()
-	if releaseErr == nil && ctx.Err() == nil {
-		cleanupCtx, cancel := backgroundLeaseContext(ctx, "diagnostic_retention_event_batch_writer_leases", "lease_cleanup", backgroundLeaseCallBudget)
-		_, err := manager.DeleteReleased(cleanupCtx, holder)
-		cancel()
-		if err != nil {
-			// Emitting an event here would send the failure through this writer again.
-			if s.metrics != nil {
-				s.metrics.recordEvent("diagnostic_event_batch_writer_lease_cleanup_failed")
-			}
-			if s.logger != nil {
-				s.logger.Warn("diagnostic event writer lease cleanup deferred", "error_class", storageResult(err))
-			}
-		}
-	}
+	// The retention worker reclaims inactive leases for these date partitions.
 	return errors.Join(workErr, releaseErr)
 }
 
@@ -86,13 +73,13 @@ func diagnosticPartitionLeaseKey(date string) string {
 	return "diagnostics/event-batch-writer/" + date
 }
 
-func validDiagnosticEventBatchWriterLeaseKey(key string) bool {
-	date := strings.TrimPrefix(key, "leases/diagnostics/event-batch-writer/")
-	if date == key {
-		return false
+func diagnosticEventBatchWriterLeaseDate(key string) (string, bool) {
+	date, ok := strings.CutPrefix(key, "leases/diagnostics/event-batch-writer/")
+	if !ok {
+		return "", false
 	}
 	parsed, err := time.Parse("20060102", date)
-	return err == nil && parsed.UTC().Format("20060102") == date
+	return date, err == nil && parsed.Format("20060102") == date
 }
 
 func diagnosticSourceLeaseKey(source string) string {
